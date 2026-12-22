@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { refresh, revalidatePath } from "next/cache";
-import { checkPassword, endSession, requireOwner, startSession } from "@/lib/auth";
+import { checkPassword, endSession, ownerPasswordMissing, requireOwner, startSession } from "@/lib/auth";
 import { createOrder, deleteMenuItem, saveMenuItem, setMenuAvailability, setOrderStatus } from "@/lib/data";
 import { STATUSES, type OrderStatus } from "@/lib/format";
 
@@ -47,6 +47,7 @@ export async function placeOrder(_prev: PlaceOrderState, fd: FormData): Promise<
 export type LoginState = { error?: string };
 
 export async function login(_prev: LoginState, fd: FormData): Promise<LoginState> {
+  if (ownerPasswordMissing()) return { error: "The owner password isn't set on the server yet. Add OWNER_PASSWORD in the hosting settings." };
   if (!checkPassword(String(fd.get("password") ?? ""))) return { error: "Wrong password." };
   await startSession();
   redirect("/owner");

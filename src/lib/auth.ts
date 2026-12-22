@@ -3,13 +3,22 @@ import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
+import { publicUrl } from "./publicUrl";
 
 // Simple owner sign-in: one password set in OWNER_PASSWORD.
 const COOKIE = "owner_session";
 const MAX_AGE = 60 * 60 * 24 * 30; // 30 days
 
+// On a live site there is no default password: sign-in stays locked until OWNER_PASSWORD is set.
+const LOCKED = crypto.randomBytes(32).toString("hex");
+
+export function ownerPasswordMissing(): boolean {
+  return !process.env.OWNER_PASSWORD && process.env.NODE_ENV === "production" && !!publicUrl();
+}
+
 function password(): string {
-  return process.env.OWNER_PASSWORD || "changeme";
+  if (process.env.OWNER_PASSWORD) return process.env.OWNER_PASSWORD;
+  return ownerPasswordMissing() ? LOCKED : "changeme";
 }
 
 function secret(): string {
@@ -37,7 +46,7 @@ export async function startSession() {
     httpOnly: true,
     sameSite: "lax",
     // Secure cookies need https, so only turn them on when the app has an https address.
-    secure: (process.env.PUBLIC_URL ?? "").startsWith("https://"),
+    secure: (publicUrl() ?? "").startsWith("https://"),
     path: "/",
     maxAge: MAX_AGE,
   });

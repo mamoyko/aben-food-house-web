@@ -4,8 +4,16 @@ import fs from "node:fs";
 import path from "node:path";
 
 // One small SQLite file holds everything: menu, orders and order lines.
-// Change the location with DB_PATH (for example a mounted volume when hosting).
-const DB_PATH = process.env.DB_PATH || path.join(process.cwd(), "data", "foodhouse.db");
+// Change the location with DB_PATH. On Railway, an attached volume is used automatically.
+const DB_PATH =
+  process.env.DB_PATH ||
+  (process.env.RAILWAY_VOLUME_MOUNT_PATH
+    ? path.join(process.env.RAILWAY_VOLUME_MOUNT_PATH, "foodhouse.db")
+    : path.join(process.cwd(), "data", "foodhouse.db"));
+
+if (process.env.RAILWAY_ENVIRONMENT && !process.env.RAILWAY_VOLUME_MOUNT_PATH && !process.env.DB_PATH) {
+  console.warn("[foodhouse] No Railway volume attached: orders will be lost on the next deploy.");
+}
 
 declare global {
   var __foodhouseDb: Database.Database | undefined;

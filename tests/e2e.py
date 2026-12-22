@@ -3,7 +3,8 @@ import urllib.request, urllib.parse, http.cookiejar, uuid
 from html.parser import HTMLParser
 
 BASE = "http://localhost:3100"
-DB = "/tmp/fh-test/test.db"
+import os
+DB = os.environ.get("DB", "/tmp/fh-test/test.db")
 results = []
 def check(name, cond, extra=""):
     results.append((name, bool(cond)))

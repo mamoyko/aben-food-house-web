@@ -4,6 +4,7 @@ import QRCode from "qrcode";
 import { requireOwner } from "@/lib/auth";
 import { SHOP_NAME } from "@/lib/shop";
 import PrintButton from "./PrintButton";
+import { publicUrl } from "@/lib/publicUrl";
 
 export default function QrPage() {
   return (
@@ -15,7 +16,8 @@ export default function QrPage() {
 
 async function orderUrl(): Promise<string> {
   // Set PUBLIC_URL once the app is hosted (e.g. https://order.abenfoodhouse.com) so the QR never changes.
-  if (process.env.PUBLIC_URL) return `${process.env.PUBLIC_URL.replace(/\/$/, "")}/order`;
+  const base = publicUrl();
+  if (base) return `${base}/order`;
   const h = await headers();
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";
   const proto = h.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
@@ -42,7 +44,7 @@ async function Qr() {
           Download PNG
         </a>
       </div>
-      {!process.env.PUBLIC_URL && (
+      {!publicUrl() && (
         <p className="no-print text-xs text-stone-500">
           This QR points to the address you opened this page with. Set PUBLIC_URL after hosting so printed codes keep working.
         </p>
