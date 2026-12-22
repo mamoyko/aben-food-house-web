@@ -53,6 +53,6 @@ Then set `OWNER_PASSWORD` and generate the domain in the dashboard as in steps 5
 ## Good to know
 
 - **Backups:** services with a volume have backups in Railway (manual or scheduled). Turn on a daily backup once you have real orders.
-- **Shop name:** it's baked in at build time. To change it, edit the `NEXT_PUBLIC_SHOP_NAME` line in the `Dockerfile` and redeploy.
+- **Shop name:** change it any time in the owner pages under **Shop**. It is kept on the volume with the orders.
 - **Deploy logs:** if you see `No Railway volume attached`, step 4 was missed and orders won't be kept.
 - **Redeploys** briefly restart the app (a few seconds). Orders already saved are kept.

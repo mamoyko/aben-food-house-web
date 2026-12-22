@@ -1,28 +1,41 @@
 import { Suspense } from "react";
 import { connection } from "next/server";
-import { listMenu } from "@/lib/data";
-import { SHOP_NAME } from "@/lib/shop";
-import OrderForm from "./OrderForm";
+import { getSettings, listMenu, popularItemIds } from "@/lib/data";
+import OrderApp from "./OrderApp";
 
-export const metadata = { title: `Menu · ${SHOP_NAME}` };
+export const metadata = { title: "Menu" };
 
 export default function OrderPage() {
   return (
-    <main className="mx-auto w-full max-w-2xl flex-1 p-4 pb-40">
-      <header className="mb-4">
-        <h1 className="text-2xl font-bold">{SHOP_NAME}</h1>
-        <p className="text-sm text-stone-600">Tap + to add items. Payment is cash only.</p>
-      </header>
-      <Suspense fallback={<p className="text-stone-500">Loading menu…</p>}>
-        <Menu />
-      </Suspense>
-    </main>
+    <Suspense fallback={<MenuSkeleton />}>
+      <Menu />
+    </Suspense>
   );
 }
 
 async function Menu() {
   await connection();
-  const menu = listMenu(true);
-  if (menu.length === 0) return <p className="card text-stone-600">The menu is not ready yet. Please check back soon.</p>;
-  return <OrderForm menu={menu} />;
+  const settings = getSettings();
+  const menu = listMenu();
+  const popular = popularItemIds(3);
+  return <OrderApp menu={menu} popular={popular} settings={settings} />;
+}
+
+function MenuSkeleton() {
+  return (
+    <div className="flex-1">
+      <div className="banig h-44" />
+      <div className="mx-auto max-w-3xl space-y-4 px-4 pt-6">
+        <div className="skeleton h-12" />
+        <div className="flex gap-2">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="skeleton h-9 w-24 rounded-full" />
+          ))}
+        </div>
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="skeleton h-28" />
+        ))}
+      </div>
+    </div>
+  );
 }

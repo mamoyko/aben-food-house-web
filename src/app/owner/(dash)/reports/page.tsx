@@ -1,24 +1,49 @@
 import { Suspense } from "react";
-import Link from "next/link";
+import { Download, TrendingDown, TrendingUp } from "lucide-react";
 import { requireOwner } from "@/lib/auth";
-import { currentPeriodKeys, salesReport, topItems, type Period } from "@/lib/data";
+import { currentPeriodKeys, periodKeysBack, periodRange, salesReport, topItems, type Period, type ReportRow } from "@/lib/data";
 import { peso } from "@/lib/format";
+import SalesChart from "@/components/owner/SalesChart";
+import SegmentLinks from "@/components/owner/SegmentLinks";
 
-const LIMIT: Record<Period, number> = { day: 31, week: 12, month: 12 };
-const TITLE: Record<Period, string> = { day: "Daily", week: "Weekly", month: "Monthly" };
+export const metadata = { title: "Reports" };
 
-function label(p: Period, key: string): string {
-  const fmt = (d: Date, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-PH", { timeZone: "UTC", ...o }).format(d);
-  if (p === "month") return fmt(new Date(`${key}-01T00:00:00Z`), { month: "long", year: "numeric" });
-  const d = new Date(`${key}T00:00:00Z`);
-  if (p === "day") return fmt(d, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
-  const end = new Date(d.getTime() + 6 * 86400000);
-  return `${fmt(d, { month: "short", day: "numeric" })} – ${fmt(end, { month: "short", day: "numeric", year: "numeric" })}`;
+const SPAN: Record<Period, number> = { day: 14, week: 12, month: 12 };
+const NAME: Record<Period, { now: string; prev: string; unit: string }> = {
+  day: { now: "Today", prev: "yesterday", unit: "Day" },
+  week: { now: "This week", prev: "last week", unit: "Week (Mon–Sun)" },
+  month: { now: "This month", prev: "last month", unit: "Month" },
+};
+
+function fmt(d: Date, o: Intl.DateTimeFormatOptions) {
+  return new Intl.DateTimeFormat("en-PH", { timeZone: "UTC", ...o }).format(d);
 }
+
+function label(p: Period, key: string, short = false): string {
+  if (p === "month") return fmt(new Date(`${key}-01T00:00:00Z`), short ? { month: "short" } : { month: "long", year: "numeric" });
+  const d = new Date(`${key}T00:00:00Z`);
+  if (p === "day") return short ? fmt(d, { month: "short", day: "numeric" }) : fmt(d, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+  const end = new Date(d.getTime() + 6 * 86400000);
+  return short ? fmt(d, { month: "short", day: "numeric" }) : `${fmt(d, { month: "short", day: "numeric" })} – ${fmt(end, { month: "short", day: "numeric", year: "numeric" })}`;
+}
+
+const EMPTY = (period: string): ReportRow => ({ period, orders: 0, cash_cents: 0, open_cents: 0, cancelled: 0 });
 
 export default function ReportsPage({ searchParams }: PageProps<"/owner/reports">) {
   return (
-    <Suspense fallback={<p className="text-stone-500">Loading reports…</p>}>
+    <Suspense
+      fallback={
+        <div className="space-y-4">
+          <div className="skeleton h-10 w-56" />
+          <div className="grid gap-3 sm:grid-cols-4">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="skeleton h-28" />
+            ))}
+          </div>
+          <div className="skeleton h-72" />
+        </div>
+      }
+    >
       <Reports searchParams={searchParams} />
     </Suspense>
   );
@@ -29,109 +54,152 @@ async function Reports({ searchParams }: { searchParams: Promise<Record<string, 
   const sp = await searchParams;
   const period: Period = sp.by === "week" ? "week" : sp.by === "month" ? "month" : "day";
   const now = currentPeriodKeys();
-  const pick = (p: Period, key: string) => salesReport(p, LIMIT[p]).find((r) => r.period === key);
-  const cards = [
-    { title: "Today", row: pick("day", now.day) },
-    { title: "This week", row: pick("week", now.week) },
-    { title: "This month", row: pick("month", now.month) },
-  ];
-  const rows = salesReport(period, LIMIT[period]);
-  const selected = typeof sp.p === "string" ? sp.p : now[period];
-  const top = topItems(period, selected);
-  const totalCash = rows.reduce((s, r) => s + r.cash_cents, 0);
-  const totalOrders = rows.reduce((s, r) => s + r.orders, 0);
+  const all = new Map(salesReport(period).map((r) => [r.period, r]));
+  const keys = periodKeysBack(period, now[period], SPAN[period]);
+  const rows = keys.map((k) => all.get(k) ?? EMPTY(k));
+  const validKey = typeof sp.p === "string" && /^\d{4}-\d{2}(-\d{2})?$/.test(sp.p) ? sp.p : now[period];
+  const selected = all.get(validKey) ?? EMPTY(validKey);
+  const prevKey = periodKeysBack(period, validKey, 2)[1];
+  const prev = all.get(prevKey) ?? EMPTY(prevKey);
+  const top = topItems(period, validKey);
+  const range = periodRange(period, validKey);
+  const isCurrent = validKey === now[period];
+
+  const avg = selected.orders ? Math.round(selected.cash_cents / selected.orders) : 0;
+  const change = prev.cash_cents ? Math.round(((selected.cash_cents - prev.cash_cents) / prev.cash_cents) * 100) : null;
+  const maxTop = Math.max(1, ...top.map((t) => t.qty));
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-bold">Sales reports</h1>
-      <p className="text-sm text-stone-600">
-        Cash counts orders marked “Cash received”. Open orders are not paid yet. Times are Philippine time.
-      </p>
-      <div className="grid gap-3 sm:grid-cols-3">
-        {cards.map((c) => (
-          <div key={c.title} className="card" data-testid={`card-${c.title}`}>
-            <div className="text-sm text-stone-500">{c.title}</div>
-            <div className="text-2xl font-bold">{peso(c.row?.cash_cents ?? 0)}</div>
-            <div className="text-xs text-stone-500">
-              {c.row?.orders ?? 0} paid orders
-              {c.row?.open_cents ? ` · ${peso(c.row.open_cents)} still open` : ""}
-            </div>
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="mr-auto">
+          <h1 className="text-3xl font-extrabold">Sales</h1>
+          <p className="text-sm text-ink-soft">Cash counts orders marked “Cash received”. Philippine time.</p>
+        </div>
+        <SegmentLinks
+          id="report-period"
+          active={period}
+          items={[
+            { key: "day", label: "Daily", href: "/owner/reports?by=day" },
+            { key: "week", label: "Weekly", href: "/owner/reports?by=week" },
+            { key: "month", label: "Monthly", href: "/owner/reports?by=month" },
+          ]}
+        />
+      </div>
+
+      <section aria-label="Summary" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="card banig col-span-2 p-5 text-white lg:col-span-1" data-testid="card-cash">
+          <div className="text-xs font-semibold uppercase tracking-wide text-white/75">{isCurrent ? NAME[period].now : label(period, validKey)}</div>
+          <div className="mt-1 font-display text-3xl font-bold">{peso(selected.cash_cents)}</div>
+          <div className="mt-2 flex items-center gap-1.5 text-xs text-white/85">
+            {change === null ? (
+              `No sales ${NAME[period].prev} to compare`
+            ) : (
+              <>
+                {change >= 0 ? <TrendingUp className="size-4" /> : <TrendingDown className="size-4" />}
+                {change >= 0 ? "+" : ""}
+                {change}% vs {isCurrent ? NAME[period].prev : "the one before"}
+              </>
+            )}
           </div>
-        ))}
-      </div>
+        </div>
+        <Stat label="Paid orders" value={String(selected.orders)} />
+        <Stat label="Average order" value={peso(avg)} />
+        <Stat label="Still open" value={selected.open_cents ? peso(selected.open_cents) : "—"} sub={selected.cancelled ? `${selected.cancelled} cancelled` : undefined} />
+      </section>
 
-      <div className="flex gap-2">
-        {(["day", "week", "month"] as Period[]).map((p) => (
-          <Link key={p} href={`/owner/reports?by=${p}`} className={`rounded-full px-3 py-1 text-sm ${period === p ? "bg-brand text-white" : "border bg-white"}`}>
-            {TITLE[p]}
-          </Link>
-        ))}
-      </div>
+      <section className="card p-5">
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <h2 className="text-lg font-bold">Cash by {period}</h2>
+          <a href={`/owner/reports/export?from=${range.from}&to=${range.to}`} className="btn-ghost px-4 py-2 text-xs">
+            <Download className="size-4" /> Download orders (CSV)
+          </a>
+        </div>
+        <SalesChart
+          bars={[...rows].reverse().map((r) => ({
+            key: r.period,
+            label: label(period, r.period, true),
+            full: label(period, r.period),
+            value: r.cash_cents,
+            href: `/owner/reports?by=${period}&p=${r.period}`,
+          }))}
+          selected={validKey}
+        />
+      </section>
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_300px]">
-        <div className="card overflow-x-auto p-0">
+      <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
+        <section className="card overflow-hidden">
           <table className="w-full text-sm">
-            <thead className="bg-stone-50 text-left text-stone-500">
+            <thead className="bg-cream-2/60 text-left text-xs uppercase tracking-wide text-ink-soft">
               <tr>
-                <th className="p-3">{period === "day" ? "Day" : period === "week" ? "Week (Mon–Sun)" : "Month"}</th>
-                <th className="p-3 text-right">Paid orders</th>
-                <th className="p-3 text-right">Cash</th>
-                <th className="p-3 text-right">Still open</th>
-                <th className="p-3 text-right">Cancelled</th>
+                <th className="px-4 py-3">{NAME[period].unit}</th>
+                <th className="px-4 py-3 text-right">Paid</th>
+                <th className="px-4 py-3 text-right">Cash</th>
+                <th className="hidden px-4 py-3 text-right sm:table-cell">Open</th>
               </tr>
             </thead>
-            <tbody>
-              {rows.length === 0 && (
-                <tr>
-                  <td colSpan={5} className="p-3 text-stone-500">
-                    No orders yet.
-                  </td>
-                </tr>
-              )}
+            <tbody className="divide-y divide-line">
               {rows.map((r) => (
-                <tr key={r.period} className={`border-t ${r.period === selected ? "bg-orange-50" : ""}`}>
-                  <td className="p-3">
-                    <Link href={`/owner/reports?by=${period}&p=${r.period}`} className="hover:underline">
+                <tr key={r.period} className={r.period === validKey ? "bg-clay-50" : "hover:bg-cream/60"}>
+                  <td className="px-4 py-3">
+                    <a href={`/owner/reports?by=${period}&p=${r.period}`} className="font-medium hover:text-clay-600">
                       {label(period, r.period)}
-                    </Link>
+                    </a>
                   </td>
-                  <td className="p-3 text-right">{r.orders}</td>
-                  <td className="p-3 text-right font-semibold">{peso(r.cash_cents)}</td>
-                  <td className="p-3 text-right text-stone-500">{r.open_cents ? peso(r.open_cents) : "—"}</td>
-                  <td className="p-3 text-right text-stone-500">{r.cancelled || "—"}</td>
+                  <td className="px-4 py-3 text-right tabular-nums">{r.orders}</td>
+                  <td className="px-4 py-3 text-right font-semibold tabular-nums">{peso(r.cash_cents)}</td>
+                  <td className="hidden px-4 py-3 text-right tabular-nums text-ink-soft sm:table-cell">{r.open_cents ? peso(r.open_cents) : "—"}</td>
                 </tr>
               ))}
             </tbody>
-            {rows.length > 0 && (
-              <tfoot className="border-t bg-stone-50 font-semibold">
-                <tr>
-                  <td className="p-3">Total shown</td>
-                  <td className="p-3 text-right">{totalOrders}</td>
-                  <td className="p-3 text-right" data-testid="total-cash">{peso(totalCash)}</td>
-                  <td colSpan={2} />
-                </tr>
-              </tfoot>
-            )}
+            <tfoot className="border-t border-line bg-cream-2/60 font-semibold">
+              <tr>
+                <td className="px-4 py-3">Total shown</td>
+                <td className="px-4 py-3 text-right tabular-nums">{rows.reduce((s, r) => s + r.orders, 0)}</td>
+                <td className="px-4 py-3 text-right tabular-nums" data-testid="total-cash">{peso(rows.reduce((s, r) => s + r.cash_cents, 0))}</td>
+                <td className="hidden sm:table-cell" />
+              </tr>
+            </tfoot>
           </table>
-        </div>
-        <div className="card">
-          <h2 className="mb-2 font-semibold">Best sellers · {label(period, selected)}</h2>
+        </section>
+
+        <section className="card p-5">
+          <h2 className="text-lg font-bold">Best sellers</h2>
+          <p className="mb-4 text-xs text-ink-soft">{label(period, validKey)}</p>
           {top.length === 0 ? (
-            <p className="text-sm text-stone-500">No paid orders in this period.</p>
+            <p className="text-sm text-ink-soft">No paid orders in this period.</p>
           ) : (
-            <ol className="space-y-1 text-sm">
-              {top.map((t) => (
-                <li key={t.name} className="flex justify-between gap-2">
-                  <span>
-                    {t.qty} × {t.name}
-                  </span>
-                  <span className="text-stone-600">{peso(t.sales_cents)}</span>
+            <ol className="space-y-3">
+              {top.map((t, i) => (
+                <li key={t.name} className="text-sm">
+                  <div className="mb-1 flex justify-between gap-2">
+                    <span className="font-semibold">
+                      <span className="mr-2 text-ink-soft">{i + 1}</span>
+                      {t.name}
+                    </span>
+                    <span className="tabular-nums text-ink-soft">
+                      {t.qty} sold · {peso(t.sales_cents)}
+                    </span>
+                  </div>
+                  <div className="h-2 overflow-hidden rounded-full bg-cream-2">
+                    <div className="h-full origin-left animate-fade-up rounded-full bg-gradient-to-r from-clay-500 to-turmeric" style={{ width: `${(t.qty / maxTop) * 100}%` }} />
+                  </div>
                 </li>
               ))}
             </ol>
           )}
-        </div>
+        </section>
       </div>
+    </div>
+  );
+}
+
+function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
+  return (
+    <div className="card p-5">
+      <div className="text-xs font-semibold uppercase tracking-wide text-ink-soft">{label}</div>
+      <div className="mt-1 font-display text-2xl font-bold">{value}</div>
+      {sub && <div className="mt-1 text-xs text-ink-soft">{sub}</div>}
     </div>
   );
 }

@@ -59,7 +59,16 @@ function open(): Database.Database {
       qty INTEGER NOT NULL CHECK (qty > 0)
     );
     CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id);
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
   `);
+  // Columns added after the first release: add them to older databases too.
+  const cols = (db.prepare("PRAGMA table_info(menu_items)").all() as { name: string }[]).map((c) => c.name);
+  if (!cols.includes("image")) db.exec("ALTER TABLE menu_items ADD COLUMN image BLOB");
+  if (!cols.includes("image_type")) db.exec("ALTER TABLE menu_items ADD COLUMN image_type TEXT");
+  if (!cols.includes("image_version")) db.exec("ALTER TABLE menu_items ADD COLUMN image_version INTEGER NOT NULL DEFAULT 0");
   return db;
 }
 
