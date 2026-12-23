@@ -19,7 +19,7 @@ type Order = {
   status: OrderStatus;
   total_cents: number;
   created_at: string;
-  items: { name: string; price_cents: number; qty: number }[];
+  items: { name: string; price_cents: number; qty: number; addons: { name: string; price_cents: number }[]; addons_cents: number }[];
 };
 
 const COLUMNS: { status: OrderStatus; title: string; icon: typeof Bell; tone: string }[] = [
@@ -276,7 +276,10 @@ function OrderCard({ order: o, now, fresh }: { order: Order; now: number; fresh:
         {o.items.map((i, idx) => (
           <li key={idx} className="flex gap-2">
             <span className="w-6 font-bold text-clay-600">{i.qty}×</span>
-            <span className="flex-1">{i.name}</span>
+            <span className="flex-1">
+              {i.name}
+              {i.addons.length > 0 && <span className="block text-xs font-semibold text-clay-700">+ {i.addons.map((a) => a.name).join(", ")}</span>}
+            </span>
           </li>
         ))}
       </ul>
@@ -323,7 +326,7 @@ function DoneRow({ order: o }: { order: Order }) {
       <div className="min-w-0 flex-1">
         <div className="truncate font-semibold">{o.customer_name}</div>
         <div className="truncate text-xs text-ink-soft">
-          {localTime(o.created_at)} · {o.items.map((i) => `${i.qty}× ${i.name}`).join(", ")}
+          {localTime(o.created_at)} · {o.items.map((i) => `${i.qty}× ${i.name}${i.addons.length ? ` (+ ${i.addons.map((a) => a.name).join(", ")})` : ""}`).join(", ")}
         </div>
       </div>
       <span className={`chip ${cancelled ? "bg-red-50 text-red-700 line-through" : "bg-leaf-soft text-leaf"}`}>{STATUS_LABEL[o.status]}</span>

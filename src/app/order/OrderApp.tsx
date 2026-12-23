@@ -2,13 +2,14 @@
 
 import { useActionState, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Banknote, Flame, Minus, Plus, Search, ShoppingBag, Store, Trash2, UtensilsCrossed, X } from "lucide-react";
+import { Banknote, Check, Flame, Minus, Plus, Search, ShoppingBag, Sparkles, Store, Trash2, UtensilsCrossed, X } from "lucide-react";
 import { placeOrder, type PlaceOrderState } from "@/app/actions";
 import { peso } from "@/lib/format";
 import FoodImage from "@/components/ui/FoodImage";
 import Sheet from "@/components/ui/Sheet";
 import { useToast } from "@/components/ui/Toast";
 
+type Addon = { id: number; name: string; price_cents: number; available: number };
 type Item = {
   id: number;
   name: string;
@@ -17,16 +18,24 @@ type Item = {
   price_cents: number;
   available: number;
   image_version: number;
+  addons: Addon[];
 };
 type Settings = { shop_name: string; tagline: string; accepting_orders: boolean };
+/** One line of the cart: a dish with one set of add-ons. The same dish with other add-ons is another line. */
+type CartLine = { key: string; id: number; qty: number; addons: number[] };
+type Line = { key: string; item: Item; qty: number; addons: Addon[]; unit: number };
 
-const CART_KEY = "afh-cart";
+const CART_KEY = "afh-cart-v2";
+const OLD_CART_KEY = "afh-cart";
 const DETAILS_KEY = "afh-details";
 const slug = (s: string) => "cat-" + s.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+const keyOf = (id: number, addons: number[]) => `${id}:${[...addons].sort((a, b) => a - b).join(",")}`;
+const availableAddons = (m: Item) => m.addons.filter((a) => a.available);
 
 export default function OrderApp({ menu, popular, settings }: { menu: Item[]; popular: number[]; settings: Settings }) {
   const toast = useToast();
-  const [cart, setCart] = useState<Record<number, number>>({});
+  const [cart, setCart] = useState<CartLine[]>([]);
+  const [picking, setPicking] = useState<Item | null>(null);
   const [query, setQuery] = useState("");
   const [sheet, setSheet] = useState(false);
   const [active, setActive] = useState<string>("");
@@ -37,14 +46,19 @@ export default function OrderApp({ menu, popular, settings }: { menu: Item[]; po
   // Restore the cart from this phone, dropping anything no longer on sale.
   useEffect(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem(CART_KEY) || "{}") as Record<string, number>;
-      const clean: Record<number, number> = {};
-      for (const [id, qty] of Object.entries(saved)) {
-        const item = byId.get(Number(id));
-        if (item?.available && qty > 0) clean[Number(id)] = Math.min(50, qty);
+      let saved = JSON.parse(localStorage.getItem(CART_KEY) || "null") as CartLine[] | null;
+      if (!saved) {
+        // carts saved before add-ons existed: { dishId: qty }
+        const old = JSON.parse(localStorage.getItem(OLD_CART_KEY) || "{}") as Record<string, number>;
+        saved = Object.entries(old).map(([id, qty]) => ({ key: keyOf(Number(id), []), id: Number(id), qty, addons: [] }));
+        localStorage.removeItem(OLD_CART_KEY);
       }
+      const clean = (Array.isArray(saved) ? saved : []).filter((l) => {
+        const item = byId.get(l.id);
+        return item?.available && l.qty > 0 && l.addons.every((a) => item.addons.some((x) => x.id === a && x.available));
+      });
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      setCart(clean);
+      setCart(clean.map((l) => ({ ...l, qty: Math.min(50, l.qty), key: keyOf(l.id, l.addons) })));
     } catch {}
   }, [byId]);
   useEffect(() => {
@@ -83,25 +97,38 @@ export default function OrderApp({ menu, popular, settings }: { menu: Item[]; po
     pill?.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
   }, [active]);
 
-  const change = useCallback(
-    (id: number, d: number) => {
+  /** Add `d` of a dish with these add-ons (or take away when d is negative). */
+  const addTo = useCallback(
+    (id: number, addons: number[], d: number) => {
+      const key = keyOf(id, addons);
+      const isNew = d > 0 && !cart.some((l) => l.key === key);
       setCart((c) => {
-        const qty = Math.max(0, Math.min(50, (c[id] ?? 0) + d));
-        const next = { ...c };
-        if (qty === 0) delete next[id];
-        else next[id] = qty;
-        return next;
+        const cur = c.find((l) => l.key === key);
+        const qty = Math.max(0, Math.min(50, (cur?.qty ?? 0) + d));
+        if (!cur) return qty ? [...c, { key, id, qty, addons: [...addons].sort((a, b) => a - b) }] : c;
+        return qty ? c.map((l) => (l.key === key ? { ...l, qty } : l)) : c.filter((l) => l.key !== key);
       });
-      if (d > 0 && !cart[id]) toast(`${byId.get(id)?.name ?? "Item"} added`);
+      if (isNew) toast(`${byId.get(id)?.name ?? "Item"} added`);
     },
     [byId, cart, toast],
   );
+  const change = useCallback((key: string, d: number) => {
+    const l = cart.find((x) => x.key === key);
+    if (l) addTo(l.id, l.addons, d);
+  }, [cart, addTo]);
+  const tapAdd = (m: Item) => (availableAddons(m).length ? setPicking(m) : addTo(m.id, [], 1));
 
-  const lines = Object.entries(cart)
-    .map(([id, qty]) => ({ item: byId.get(Number(id))!, qty }))
-    .filter((l) => l.item);
-  const total = lines.reduce((s, l) => s + l.qty * l.item.price_cents, 0);
+  const lines: Line[] = cart
+    .map((l) => {
+      const item = byId.get(l.id);
+      if (!item) return null;
+      const addons = l.addons.map((a) => item.addons.find((x) => x.id === a)).filter(Boolean) as Addon[];
+      return { key: l.key, item, qty: l.qty, addons, unit: item.price_cents + addons.reduce((s, a) => s + a.price_cents, 0) };
+    })
+    .filter(Boolean) as Line[];
+  const total = lines.reduce((s, l) => s + l.qty * l.unit, 0);
   const count = lines.reduce((s, l) => s + l.qty, 0);
+  const qtyOf = (id: number) => cart.filter((l) => l.id === id).reduce((s, l) => s + l.qty, 0);
   const open = settings.accepting_orders;
 
   return (
@@ -195,7 +222,17 @@ export default function OrderApp({ menu, popular, settings }: { menu: Item[]; po
             <h2 className="mb-3 text-xl font-bold">{cat}</h2>
             <ul className="grid gap-3 sm:grid-cols-2">
               {items.map((m, i) => (
-                <MenuCard key={m.id} item={m} index={i} qty={cart[m.id] ?? 0} popular={popular.includes(m.id)} canOrder={open} onChange={change} />
+                <MenuCard
+                  key={m.id}
+                  item={m}
+                  index={i}
+                  qty={qtyOf(m.id)}
+                  plainQty={cart.find((l) => l.key === keyOf(m.id, []))?.qty ?? 0}
+                  popular={popular.includes(m.id)}
+                  canOrder={open}
+                  onAdd={() => tapAdd(m)}
+                  onRemove={() => addTo(m.id, [], -1)}
+                />
               ))}
             </ul>
           </section>
@@ -240,6 +277,14 @@ export default function OrderApp({ menu, popular, settings }: { menu: Item[]; po
       </AnimatePresence>
 
       <CheckoutSheet open={sheet} onClose={() => setSheet(false)} lines={lines} total={total} onChange={change} canOrder={open} />
+      <AddonSheet
+        item={picking}
+        onClose={() => setPicking(null)}
+        onAdd={(addons, qty) => {
+          if (picking) addTo(picking.id, addons, qty);
+          setPicking(null);
+        }}
+      />
     </div>
   );
 }
@@ -260,17 +305,22 @@ function MenuCard({
   item: m,
   index,
   qty,
+  plainQty,
   popular,
   canOrder,
-  onChange,
+  onAdd,
+  onRemove,
 }: {
   item: Item;
   index: number;
   qty: number;
+  plainQty: number;
   popular: boolean;
   canOrder: boolean;
-  onChange: (id: number, d: number) => void;
+  onAdd: () => void;
+  onRemove: () => void;
 }) {
+  const hasAddons = availableAddons(m).length > 0;
   const soldOut = !m.available;
   return (
     <motion.li
@@ -292,6 +342,11 @@ function MenuCard({
       <div className="flex min-w-0 flex-1 flex-col">
         <h3 className="font-sans text-[15px] font-bold leading-snug">{m.name}</h3>
         {m.description && <p className="mt-0.5 line-clamp-2 text-[13px] leading-snug text-ink-soft">{m.description}</p>}
+        {hasAddons && !soldOut && (
+          <p className="mt-1 flex items-center gap-1 text-[12px] font-semibold text-clay-600">
+            <Sparkles className="size-3.5" /> Add-ons available
+          </p>
+        )}
         <div className="mt-auto flex items-end justify-between gap-2 pt-2">
           <span className="font-display text-lg font-bold text-clay-700">{peso(m.price_cents)}</span>
           {soldOut ? (
@@ -299,7 +354,12 @@ function MenuCard({
           ) : canOrder ? (
             <div className="flex h-10 items-center">
               <AnimatePresence initial={false} mode="popLayout">
-                {qty > 0 && (
+                {hasAddons && qty > 0 && (
+                  <motion.span key="count" initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.8 }} className="chip mr-2 bg-clay-50 text-clay-700">
+                    {qty} in order
+                  </motion.span>
+                )}
+                {!hasAddons && plainQty > 0 && (
                   <motion.div
                     key="stepper"
                     initial={{ opacity: 0, x: 16, scale: 0.9 }}
@@ -310,13 +370,13 @@ function MenuCard({
                     <button
                       type="button"
                       aria-label={`Remove one ${m.name}`}
-                      onClick={() => onChange(m.id, -1)}
+                      onClick={onRemove}
                       className="grid size-10 place-items-center rounded-full bg-cream-2 text-ink transition active:scale-90"
                     >
-                      {qty === 1 ? <Trash2 className="size-4" /> : <Minus className="size-4" />}
+                      {plainQty === 1 ? <Trash2 className="size-4" /> : <Minus className="size-4" />}
                     </button>
-                    <motion.span key={qty} initial={{ y: -8, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className="w-8 text-center font-bold tabular-nums">
-                      {qty}
+                    <motion.span key={plainQty} initial={{ y: -8, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className="w-8 text-center font-bold tabular-nums">
+                      {plainQty}
                     </motion.span>
                   </motion.div>
                 )}
@@ -326,7 +386,7 @@ function MenuCard({
                 type="button"
                 whileTap={{ scale: 0.85 }}
                 aria-label={`Add ${m.name}`}
-                onClick={() => onChange(m.id, 1)}
+                onClick={onAdd}
                 className="grid size-10 place-items-center rounded-full bg-clay-500 text-white shadow-[0_6px_14px_-6px_rgb(226_84_28/0.8)] hover:bg-clay-600"
               >
                 <Plus className="size-5" />
@@ -349,9 +409,9 @@ function CheckoutSheet({
 }: {
   open: boolean;
   onClose: () => void;
-  lines: { item: Item; qty: number }[];
+  lines: Line[];
   total: number;
-  onChange: (id: number, d: number) => void;
+  onChange: (key: string, d: number) => void;
   canOrder: boolean;
 }) {
   const [state, action, pending] = useActionState<PlaceOrderState, FormData>(placeOrder, {});
@@ -391,31 +451,33 @@ function CheckoutSheet({
     >
       <ul className="space-y-2">
         <AnimatePresence initial={false}>
-          {lines.map(({ item, qty }) => (
+          {lines.map(({ key, item, qty, addons, unit }) => (
             <motion.li
-              key={item.id}
+              key={key}
               layout
               initial={{ opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: "auto" }}
               exit={{ opacity: 0, height: 0 }}
               className="overflow-hidden"
+              data-testid="cart-line"
             >
               <div className="flex items-center gap-3 rounded-2xl bg-white p-2.5 shadow-soft">
                 <FoodImage id={item.id} version={item.image_version} name={item.name} category={item.category} className="size-12 shrink-0 rounded-xl" />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-semibold">{item.name}</div>
-                  <div className="text-xs text-ink-soft">{peso(item.price_cents)} each</div>
+                  {addons.length > 0 && <div className="truncate text-xs font-medium text-clay-700">+ {addons.map((a) => a.name).join(", ")}</div>}
+                  <div className="text-xs text-ink-soft">{peso(unit)} each</div>
                 </div>
                 <div className="flex items-center rounded-full bg-cream-2">
-                  <button type="button" aria-label={`Remove one ${item.name}`} onClick={() => onChange(item.id, -1)} className="grid size-8 place-items-center rounded-full active:scale-90">
+                  <button type="button" aria-label={`Remove one ${item.name}`} onClick={() => onChange(key, -1)} className="grid size-8 place-items-center rounded-full active:scale-90">
                     <Minus className="size-3.5" />
                   </button>
                   <span className="w-6 text-center text-sm font-bold tabular-nums">{qty}</span>
-                  <button type="button" aria-label={`Add one ${item.name}`} onClick={() => onChange(item.id, 1)} className="grid size-8 place-items-center rounded-full active:scale-90">
+                  <button type="button" aria-label={`Add one ${item.name}`} onClick={() => onChange(key, 1)} className="grid size-8 place-items-center rounded-full active:scale-90">
                     <Plus className="size-3.5" />
                   </button>
                 </div>
-                <div className="w-20 text-right text-sm font-bold tabular-nums">{peso(qty * item.price_cents)}</div>
+                <div className="w-20 text-right text-sm font-bold tabular-nums">{peso(qty * unit)}</div>
               </div>
             </motion.li>
           ))}
@@ -428,7 +490,7 @@ function CheckoutSheet({
         onSubmit={() => localStorage.setItem(DETAILS_KEY, JSON.stringify(details))}
         className="mt-5 space-y-4"
       >
-        <input type="hidden" name="cart" value={JSON.stringify(lines.map((l) => ({ id: l.item.id, qty: l.qty })))} />
+        <input type="hidden" name="cart" value={JSON.stringify(lines.map((l) => ({ id: l.item.id, qty: l.qty, addons: l.addons.map((a) => a.id) })))} />
         <div>
           <label className="label" htmlFor="customer_name">Your name</label>
           <input
@@ -496,5 +558,83 @@ function CheckoutSheet({
         </AnimatePresence>
       </form>
     </Sheet>
+  );
+}
+
+/** Pick add-ons and how many, then add to the order. */
+function AddonSheet({ item, onClose, onAdd }: { item: Item | null; onClose: () => void; onAdd: (addons: number[], qty: number) => void }) {
+  return (
+    <Sheet open={item !== null} onClose={onClose} title={item?.name ?? ""}>
+      {item && <AddonPicker key={item.id} item={item} onAdd={onAdd} />}
+    </Sheet>
+  );
+}
+
+function AddonPicker({ item, onAdd }: { item: Item; onAdd: (addons: number[], qty: number) => void }) {
+  const [chosen, setChosen] = useState<number[]>([]);
+  const [qty, setQty] = useState(1);
+  const unit = item.price_cents + item.addons.filter((a) => chosen.includes(a.id)).reduce((s, a) => s + a.price_cents, 0);
+  return (
+    <div className="space-y-4 pt-1">
+      <div className="flex gap-3">
+        <FoodImage id={item.id} version={item.image_version} name={item.name} category={item.category} className="size-20 shrink-0 rounded-2xl" />
+        <div>
+          {item.description && <p className="text-sm text-ink-soft">{item.description}</p>}
+          <p className="mt-1 font-display text-lg font-bold text-clay-700">{peso(item.price_cents)}</p>
+        </div>
+      </div>
+      <fieldset>
+        <legend className="label">Add-ons <span className="font-normal">(pick any)</span></legend>
+        <ul className="space-y-2">
+          {item.addons.map((a) => {
+            const on = chosen.includes(a.id);
+            const off = !a.available;
+            return (
+              <li key={a.id}>
+                <label
+                  className={`flex cursor-pointer items-center gap-3 rounded-2xl border bg-white p-3.5 transition ${on ? "border-clay-500 ring-2 ring-clay-500/20" : "border-line"} ${off ? "cursor-not-allowed opacity-50" : "active:scale-[0.99]"}`}
+                >
+                  <input
+                    type="checkbox"
+                    className="sr-only"
+                    checked={on}
+                    disabled={off}
+                    onChange={() => setChosen((c) => (on ? c.filter((x) => x !== a.id) : [...c, a.id]))}
+                  />
+                  <motion.span
+                    animate={{ scale: on ? [1, 1.2, 1] : 1 }}
+                    className={`grid size-6 place-items-center rounded-lg border-2 ${on ? "border-clay-500 bg-clay-500 text-white" : "border-line bg-white"}`}
+                  >
+                    {on && <Check className="size-4" strokeWidth={3} />}
+                  </motion.span>
+                  <span className="flex-1 text-sm font-semibold">{a.name}</span>
+                  <span className="text-sm text-ink-soft">{off ? "Sold out" : `+ ${peso(a.price_cents)}`}</span>
+                </label>
+              </li>
+            );
+          })}
+        </ul>
+      </fieldset>
+      <div className="flex items-center justify-between">
+        <span className="label mb-0">How many?</span>
+        <div className="flex items-center rounded-full bg-cream-2 p-1">
+          <button type="button" aria-label="One less" onClick={() => setQty((q) => Math.max(1, q - 1))} className="grid size-9 place-items-center rounded-full bg-white shadow-soft active:scale-90">
+            <Minus className="size-4" />
+          </button>
+          <motion.span key={qty} initial={{ y: -6, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className="w-10 text-center font-bold tabular-nums">
+            {qty}
+          </motion.span>
+          <button type="button" aria-label="One more" onClick={() => setQty((q) => Math.min(50, q + 1))} className="grid size-9 place-items-center rounded-full bg-white shadow-soft active:scale-90">
+            <Plus className="size-4" />
+          </button>
+        </div>
+      </div>
+      <button type="button" onClick={() => onAdd(chosen, qty)} className="btn-primary w-full py-3.5 text-base">
+        Add to order ·{" "}
+        <motion.span key={unit * qty} initial={{ y: 6, opacity: 0 }} animate={{ y: 0, opacity: 1 }}>
+          {peso(unit * qty)}
+        </motion.span>
+      </button>
+    </div>
   );
 }

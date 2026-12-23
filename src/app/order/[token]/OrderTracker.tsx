@@ -16,7 +16,7 @@ type Order = {
   status: OrderStatus;
   total_cents: number;
   created_at: string;
-  items: { name: string; price_cents: number; qty: number }[];
+  items: { name: string; price_cents: number; qty: number; addons: { name: string; price_cents: number }[]; addons_cents: number }[];
 };
 
 const STEPS: { key: OrderStatus; label: string; icon: typeof Check }[] = [
@@ -42,7 +42,10 @@ export default function OrderTracker({ order, shopName, justPlaced }: { order: O
 
   // A fresh order empties the saved cart.
   useEffect(() => {
-    if (justPlaced) localStorage.removeItem("afh-cart");
+    if (justPlaced) {
+      localStorage.removeItem("afh-cart-v2");
+      localStorage.removeItem("afh-cart");
+    }
   }, [justPlaced]);
 
   // A short buzz when the food becomes ready, on phones that allow it.
@@ -124,8 +127,13 @@ export default function OrderTracker({ order, shopName, justPlaced }: { order: O
               <li key={idx} className="flex justify-between gap-3">
                 <span>
                   <span className="font-semibold">{i.qty}×</span> {i.name}
+                  {i.addons.length > 0 && (
+                    <span className="block pl-6 text-xs text-ink-soft">
+                      {i.addons.map((a) => `+ ${a.name} ${peso(a.price_cents)}`).join(" · ")}
+                    </span>
+                  )}
                 </span>
-                <span className="tabular-nums">{peso(i.qty * i.price_cents)}</span>
+                <span className="tabular-nums">{peso(i.qty * (i.price_cents + i.addons_cents))}</span>
               </li>
             ))}
           </ul>

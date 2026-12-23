@@ -31,11 +31,16 @@ export async function placeOrder(_prev: PlaceOrderState, fd: FormData): Promise<
   const order_type = text(fd, "order_type", 20) === "pickup" ? "pickup" : "dine-in";
   const table_no = order_type === "dine-in" ? text(fd, "table_no", 20) : "";
   const note = text(fd, "note", 300);
-  let lines: { menu_item_id: number; qty: number }[] = [];
+  let lines: { menu_item_id: number; qty: number; addon_ids: number[] }[] = [];
   try {
-    const parsed = JSON.parse(String(fd.get("cart") ?? "[]")) as { id: number; qty: number }[];
+    const parsed = JSON.parse(String(fd.get("cart") ?? "[]")) as { id: number; qty: number; addons?: number[] }[];
+    if (!Array.isArray(parsed) || parsed.length > 100) throw new Error();
     lines = parsed
-      .map((l) => ({ menu_item_id: Math.trunc(Number(l.id)), qty: Math.trunc(Number(l.qty)) }))
+      .map((l) => ({
+        menu_item_id: Math.trunc(Number(l.id)),
+        qty: Math.trunc(Number(l.qty)),
+        addon_ids: (Array.isArray(l.addons) ? l.addons : []).slice(0, 20).map((a) => Math.trunc(Number(a))).filter((a) => a > 0),
+      }))
       .filter((l) => l.menu_item_id > 0 && l.qty > 0 && l.qty <= 50);
   } catch {
     return { error: "Your cart could not be read. Please try again." };
@@ -101,7 +106,24 @@ export async function saveMenu(_prev: MenuFormState, fd: FormData): Promise<Menu
   } catch (e) {
     return { error: (e as Error).message };
   }
-  saveMenuItem({ id, name, description, category, price_cents: Math.round(price * 100), available: fd.get("available") === "on", image });
+  let addons: { id?: number; name: string; price_cents: number; available: boolean }[] | undefined;
+  if (fd.has("addons")) {
+    try {
+      const raw = JSON.parse(String(fd.get("addons"))) as { id?: number; name?: string; price?: string | number; available?: boolean }[];
+      if (!Array.isArray(raw) || raw.length > 30) throw new Error();
+      addons = [];
+      for (const a of raw) {
+        const aname = String(a.name ?? "").trim().slice(0, 60);
+        const aprice = Number(String(a.price ?? "").replace(/[,₱\s]/g, "") || 0);
+        if (!aname) continue; // empty rows are ignored
+        if (!Number.isFinite(aprice) || aprice < 0 || aprice > 100_000) return { error: `Enter a valid price for the add-on “${aname}”.` };
+        addons.push({ id: Number(a.id) || undefined, name: aname, price_cents: Math.round(aprice * 100), available: a.available !== false });
+      }
+    } catch {
+      return { error: "The add-ons could not be read. Please try again." };
+    }
+  }
+  saveMenuItem({ id, name, description, category, price_cents: Math.round(price * 100), available: fd.get("available") === "on", image, addons });
   revalidatePath("/owner/menu");
   revalidatePath("/order");
   return { ok: true, savedAt: Date.now() };

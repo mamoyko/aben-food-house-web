@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { Download, TrendingDown, TrendingUp } from "lucide-react";
 import { requireOwner } from "@/lib/auth";
-import { currentPeriodKeys, periodKeysBack, periodRange, salesReport, topItems, type Period, type ReportRow } from "@/lib/data";
+import { currentPeriodKeys, periodKeysBack, periodRange, salesReport, topAddons, topItems, type Period, type ReportRow } from "@/lib/data";
 import { peso } from "@/lib/format";
 import SalesChart from "@/components/owner/SalesChart";
 import SegmentLinks from "@/components/owner/SegmentLinks";
@@ -62,6 +62,7 @@ async function Reports({ searchParams }: { searchParams: Promise<Record<string, 
   const prevKey = periodKeysBack(period, validKey, 2)[1];
   const prev = all.get(prevKey) ?? EMPTY(prevKey);
   const top = topItems(period, validKey);
+  const addons = topAddons(period, validKey);
   const range = periodRange(period, validKey);
   const isCurrent = validKey === now[period];
 
@@ -187,6 +188,21 @@ async function Reports({ searchParams }: { searchParams: Promise<Record<string, 
                 </li>
               ))}
             </ol>
+          )}
+          {addons.length > 0 && (
+            <div className="mt-6 border-t border-line pt-4" data-testid="top-addons">
+              <h3 className="mb-2 font-sans text-sm font-bold">Add-ons sold</h3>
+              <ul className="space-y-1.5 text-sm">
+                {addons.map((a) => (
+                  <li key={a.addon_name} className="flex justify-between gap-2">
+                    <span>+ {a.addon_name}</span>
+                    <span className="tabular-nums text-ink-soft">
+                      {a.qty} · {peso(a.sales_cents)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
         </section>
       </div>

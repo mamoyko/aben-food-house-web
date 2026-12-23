@@ -3,6 +3,8 @@ import crypto from "node:crypto";
 import { db } from "./db";
 import type { OrderStatus } from "./format";
 
+export type Addon = { id: number; name: string; price_cents: number; available: number };
+
 export type MenuItem = {
   id: number;
   name: string;
@@ -11,6 +13,7 @@ export type MenuItem = {
   price_cents: number;
   available: number;
   image_version: number; // 0 = no photo
+  addons: Addon[];
 };
 
 const MENU_COLS =
@@ -31,7 +34,9 @@ export type Order = {
   completed_at: string | null;
 };
 
-export type OrderLine = { order_id: number; name: string; price_cents: number; qty: number };
+export type ChosenAddon = { name: string; price_cents: number };
+/** price_cents is the dish's own price; addons_cents is the add-ons' price for one dish. */
+export type OrderLine = { order_id: number; name: string; price_cents: number; qty: number; addons: ChosenAddon[]; addons_cents: number };
 export type OrderWithItems = Order & { items: OrderLine[] };
 
 // Manila has no daylight saving, so a fixed offset is exact. Override with TZ_OFFSET_HOURS.
@@ -39,15 +44,44 @@ const OFFSET = `${Number(process.env.TZ_OFFSET_HOURS ?? 8) >= 0 ? "+" : ""}${Num
 
 /* ---------- menu ---------- */
 
+function withAddons(items: Omit<MenuItem, "addons">[]): MenuItem[] {
+  if (items.length === 0) return [];
+  const ids = items.map((i) => i.id);
+  const addons = db()
+    .prepare(
+      `SELECT id, menu_item_id, name, price_cents, available FROM menu_addons WHERE menu_item_id IN (${ids.map(() => "?").join(",")}) ORDER BY sort, id`,
+    )
+    .all(...ids) as (Addon & { menu_item_id: number })[];
+  return items.map((i) => ({
+    ...i,
+    addons: addons.filter((a) => a.menu_item_id === i.id).map(({ id, name, price_cents, available }) => ({ id, name, price_cents, available })),
+  }));
+}
+
 export function listMenu(onlyAvailable = false): MenuItem[] {
   const where = onlyAvailable ? "WHERE available = 1" : "";
-  return db()
-    .prepare(`SELECT ${MENU_COLS} FROM menu_items ${where} ORDER BY category, name`)
-    .all() as MenuItem[];
+  return withAddons(db().prepare(`SELECT ${MENU_COLS} FROM menu_items ${where} ORDER BY category, name`).all() as Omit<MenuItem, "addons">[]);
 }
 
 export function getMenuItem(id: number): MenuItem | undefined {
-  return db().prepare(`SELECT ${MENU_COLS} FROM menu_items WHERE id = ?`).get(id) as MenuItem | undefined;
+  const row = db().prepare(`SELECT ${MENU_COLS} FROM menu_items WHERE id = ?`).get(id) as Omit<MenuItem, "addons"> | undefined;
+  return row ? withAddons([row])[0] : undefined;
+}
+
+/** Replace a dish's add-ons with this list. Rows with an id that belongs to the dish are updated, others added, missing ones removed. */
+function syncAddons(itemId: number, list: { id?: number; name: string; price_cents: number; available: boolean }[]) {
+  const conn = db();
+  const existing = new Set((conn.prepare("SELECT id FROM menu_addons WHERE menu_item_id = ?").all(itemId) as { id: number }[]).map((r) => r.id));
+  const keep = new Set<number>();
+  list.forEach((a, sort) => {
+    if (a.id && existing.has(a.id)) {
+      conn.prepare("UPDATE menu_addons SET name=?, price_cents=?, available=?, sort=? WHERE id=?").run(a.name, a.price_cents, a.available ? 1 : 0, sort, a.id);
+      keep.add(a.id);
+    } else {
+      conn.prepare("INSERT INTO menu_addons (menu_item_id, name, price_cents, available, sort) VALUES (?,?,?,?,?)").run(itemId, a.name, a.price_cents, a.available ? 1 : 0, sort);
+    }
+  });
+  for (const id of existing) if (!keep.has(id)) conn.prepare("DELETE FROM menu_addons WHERE id = ?").run(id);
 }
 
 export function getMenuImage(id: number): { image: Buffer; image_type: string } | undefined {
@@ -65,7 +99,12 @@ export function saveMenuItem(item: {
   price_cents: number;
   available: boolean;
   image?: { data: Buffer; type: string } | null;
+  addons?: { id?: number; name: string; price_cents: number; available: boolean }[];
 }): number {
+  return db().transaction(() => saveMenuItemTx(item))();
+}
+
+function saveMenuItemTx(item: Parameters<typeof saveMenuItem>[0]): number {
   const conn = db();
   let id = item.id;
   if (id) {
@@ -86,7 +125,8 @@ export function saveMenuItem(item: {
       .prepare("UPDATE menu_items SET image=?, image_type=?, image_version=image_version+1 WHERE id=?")
       .run(item.image.data, item.image.type, id);
   }
-  return id;
+  if (item.addons) syncAddons(id!, item.addons);
+  return id!;
 }
 
 /** Menu items that sold the most in the last 30 days (paid orders), for the "Popular" badge. */
@@ -140,7 +180,7 @@ export function createOrder(input: {
   order_type: string;
   table_no: string;
   note: string;
-  lines: { menu_item_id: number; qty: number }[];
+  lines: { menu_item_id: number; qty: number; addon_ids?: number[] }[];
 }): { token: string } {
   const conn = db();
   const tx = conn.transaction(() => {
@@ -150,17 +190,25 @@ export function createOrder(input: {
         | { id: number; name: string; price_cents: number }
         | undefined;
       if (!item) throw new Error("An item in your order is no longer available. Please refresh the menu.");
-      return { ...item, qty: l.qty };
+      const addons = [...new Set(l.addon_ids ?? [])].map((aid) => {
+        const a = conn.prepare("SELECT name, price_cents FROM menu_addons WHERE id = ? AND menu_item_id = ? AND available = 1").get(aid, item.id) as
+          | ChosenAddon
+          | undefined;
+        if (!a) throw new Error(`An add-on for ${item.name} is no longer available. Please check your order.`);
+        return a;
+      });
+      const addons_cents = addons.reduce((s, a) => s + a.price_cents, 0);
+      return { ...item, qty: l.qty, addons, addons_cents };
     });
-    const total = priced.reduce((s, p) => s + p.price_cents * p.qty, 0);
+    const total = priced.reduce((s, p) => s + (p.price_cents + p.addons_cents) * p.qty, 0);
     const token = crypto.randomBytes(12).toString("base64url");
     const res = conn
       .prepare(
         "INSERT INTO orders (token, customer_name, phone, order_type, table_no, note, total_cents) VALUES (?,?,?,?,?,?,?)",
       )
       .run(token, input.customer_name, input.phone, input.order_type, input.table_no, input.note, total);
-    const ins = conn.prepare("INSERT INTO order_items (order_id, menu_item_id, name, price_cents, qty) VALUES (?,?,?,?,?)");
-    for (const p of priced) ins.run(res.lastInsertRowid, p.id, p.name, p.price_cents, p.qty);
+    const ins = conn.prepare("INSERT INTO order_items (order_id, menu_item_id, name, price_cents, qty, addons, addons_cents) VALUES (?,?,?,?,?,?,?)");
+    for (const p of priced) ins.run(res.lastInsertRowid, p.id, p.name, p.price_cents, p.qty, JSON.stringify(p.addons), p.addons_cents);
     return { token };
   });
   return tx();
@@ -170,9 +218,19 @@ function attachItems(orders: Order[]): OrderWithItems[] {
   if (orders.length === 0) return [];
   const ids = orders.map((o) => o.id);
   const lines = db()
-    .prepare(`SELECT order_id, name, price_cents, qty FROM order_items WHERE order_id IN (${ids.map(() => "?").join(",")}) ORDER BY id`)
-    .all(...ids) as OrderLine[];
-  return orders.map((o) => ({ ...o, items: lines.filter((l) => l.order_id === o.id) }));
+    .prepare(`SELECT order_id, name, price_cents, qty, addons, addons_cents FROM order_items WHERE order_id IN (${ids.map(() => "?").join(",")}) ORDER BY id`)
+    .all(...ids) as (Omit<OrderLine, "addons"> & { addons: string })[];
+  const parsed: OrderLine[] = lines.map((l) => ({ ...l, addons: safeAddons(l.addons) }));
+  return orders.map((o) => ({ ...o, items: parsed.filter((l) => l.order_id === o.id) }));
+}
+
+function safeAddons(raw: string): ChosenAddon[] {
+  try {
+    const v = JSON.parse(raw);
+    return Array.isArray(v) ? v : [];
+  } catch {
+    return [];
+  }
 }
 
 export function getOrderByToken(token: string): OrderWithItems | undefined {
@@ -297,7 +355,11 @@ export function exportOrdersCsvRows(from: string, to: string) {
   return db()
     .prepare(
       `SELECT o.id, datetime(o.created_at, '${OFFSET}') AS local_time, o.customer_name, o.phone, o.order_type, o.table_no, o.status, o.total_cents,
-              (SELECT group_concat(qty || ' x ' || name, '; ') FROM order_items WHERE order_id = o.id) AS items
+              (SELECT group_concat(qty || ' x ' || name ||
+                        CASE WHEN addons_cents > 0 OR addons <> '[]'
+                             THEN ' (+ ' || (SELECT group_concat(json_extract(j.value, '$.name'), ', ') FROM json_each(order_items.addons) j) || ')'
+                             ELSE '' END, '; ')
+                 FROM order_items WHERE order_id = o.id) AS items
          FROM orders o
         WHERE date(o.created_at, '${OFFSET}') BETWEEN ? AND ?
         ORDER BY o.created_at`,
@@ -318,10 +380,22 @@ export function exportOrdersCsvRows(from: string, to: string) {
 export function topItems(p: Period, periodKey: string) {
   return db()
     .prepare(
-      `SELECT oi.name, SUM(oi.qty) AS qty, SUM(oi.qty * oi.price_cents) AS sales_cents
+      `SELECT oi.name, SUM(oi.qty) AS qty, SUM(oi.qty * (oi.price_cents + oi.addons_cents)) AS sales_cents
          FROM order_items oi JOIN orders o ON o.id = oi.order_id
         WHERE o.status = 'completed' AND ${periodExpr(p).replaceAll("created_at", "o.created_at")} = ?
         GROUP BY oi.name ORDER BY qty DESC LIMIT 10`,
     )
     .all(periodKey) as { name: string; qty: number; sales_cents: number }[];
+}
+
+/** How many of each add-on were sold on paid orders in a period. */
+export function topAddons(p: Period, periodKey: string) {
+  return db()
+    .prepare(
+      `SELECT json_extract(j.value, '$.name') AS addon_name, SUM(oi.qty) AS qty, SUM(oi.qty * json_extract(j.value, '$.price_cents')) AS sales_cents
+         FROM order_items oi JOIN orders o ON o.id = oi.order_id, json_each(oi.addons) j
+        WHERE o.status = 'completed' AND ${periodExpr(p).replaceAll("created_at", "o.created_at")} = ?
+        GROUP BY addon_name ORDER BY qty DESC, addon_name LIMIT 8`,
+    )
+    .all(periodKey) as { addon_name: string; qty: number; sales_cents: number }[];
 }

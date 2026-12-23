@@ -69,6 +69,23 @@ function open(): Database.Database {
   if (!cols.includes("image")) db.exec("ALTER TABLE menu_items ADD COLUMN image BLOB");
   if (!cols.includes("image_type")) db.exec("ALTER TABLE menu_items ADD COLUMN image_type TEXT");
   if (!cols.includes("image_version")) db.exec("ALTER TABLE menu_items ADD COLUMN image_version INTEGER NOT NULL DEFAULT 0");
+
+  // Add-ons (extra rice, egg, extra sauce…) for each dish.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS menu_addons (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      menu_item_id INTEGER NOT NULL REFERENCES menu_items(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      price_cents INTEGER NOT NULL CHECK (price_cents >= 0),
+      available INTEGER NOT NULL DEFAULT 1,
+      sort INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_menu_addons_item ON menu_addons(menu_item_id);
+  `);
+  // Each order line keeps a copy of the add-ons chosen, so old orders stay right if the menu changes.
+  const oiCols = (db.prepare("PRAGMA table_info(order_items)").all() as { name: string }[]).map((c) => c.name);
+  if (!oiCols.includes("addons")) db.exec("ALTER TABLE order_items ADD COLUMN addons TEXT NOT NULL DEFAULT '[]'");
+  if (!oiCols.includes("addons_cents")) db.exec("ALTER TABLE order_items ADD COLUMN addons_cents INTEGER NOT NULL DEFAULT 0");
   return db;
 }
 

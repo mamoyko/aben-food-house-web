@@ -2,12 +2,12 @@
 
 A small Next.js app for one foodhouse, built mobile-first.
 
-- **Customers** scan the QR code and get the menu on their phone: dish photos, search, category tabs and a "Popular" badge on best sellers. They tap + to fill a cart (kept on the phone if they leave), choose dine in or pick up, and pay **cash** when served. Their order page tracks it live: Received → Cooking → Ready → Paid.
+- **Customers** scan the QR code and get the menu on their phone: dish photos, search, category tabs and a "Popular" badge on best sellers. They tap + to fill a cart (kept on the phone if they leave), pick add-ons like extra rice or egg where the dish has them, choose dine in or pick up, and pay **cash** when served. Their order page tracks it live: Received → Cooking → Ready → Paid.
 - **Owner** signs in with one password and can:
   - run the kitchen from an orders board (New / Cooking / Ready) that refreshes every few seconds, with an optional chime, "x min ago" timers and a confirm step before cancelling (`/owner`)
-  - add, edit and delete dishes with photos, and switch a dish to sold out with one tap (`/owner/menu`)
+  - add, edit and delete dishes with photos and add-ons (name and price, each can be marked sold out), and switch a dish to sold out with one tap (`/owner/menu`)
   - pause and reopen online orders from the top bar
-  - see cash per day, week (Mon–Sun) and month with a chart, change vs the period before, average order, best sellers, and download orders as a CSV file (`/owner/reports`)
+  - see cash per day, week (Mon–Sun) and month with a chart, change vs the period before, average order, best sellers, add-ons sold, and download orders as a CSV file (`/owner/reports`)
   - print or download a QR poster (`/owner/qr`) and change the shop name and tagline (`/owner/settings`)
 
 Animations use Motion and turn into simple fades for people whose phones ask for less motion.

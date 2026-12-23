@@ -273,6 +273,64 @@ check("picking last month shows its cash", f"{fmt_month(month1 - timedelta(days=
 s, csv, hd = get(owner, f"/owner/reports/export?from={today}&to={today}")
 check("sales download has today's orders", s == 200 and "text/csv" in {k.lower(): v for k, v in hd.items()}.get("content-type", "") and "Maria" in csv and "2 x Pork Adobo" in csv and "MonthLast" not in csv, csv[:300])
 
+# ---------- add-ons ----------
+addons = json.dumps([
+    {"name": "Extra rice", "price": "20", "available": True},
+    {"name": "Egg", "price": "15", "available": True},
+    {"name": "Atchara", "price": "10", "available": False},
+    {"name": "", "price": "", "available": True},  # empty rows are ignored
+])
+act(owner, "/owner/menu", "saveMenu", {"id": ids["Pork Adobo"], "name": "Pork Adobo", "price": "120", "category": "Rice meals", "description": "", "available": "on", "addons": addons}, state=True)
+ad = {r[1]: (r[0], r[2], r[3]) for r in q("select id, name, price_cents, available from menu_addons where menu_item_id=? order by sort", ids["Pork Adobo"])}
+check("owner adds three add-ons to a dish", list(ad) == ["Extra rice", "Egg", "Atchara"] and ad["Extra rice"][1] == 2000 and ad["Atchara"][2] == 0, ad)
+check("dish photo kept when add-ons are saved", q("select image is not null from menu_items where name='Pork Adobo'")[0][0] == 1)
+s, h, _ = get(owner, "/owner/menu"); t = text(h)
+check("owner menu lists the add-ons", re.search(r"\+ ?Extra rice ?₱20\.00", t) and re.search(r"\+ ?Egg ?₱15\.00", t), t[:400])
+act(owner, "/owner/menu", "saveMenu", {"id": ids["Iced Tea"], "name": "Iced Tea", "price": "40", "category": "Drinks", "description": "Homemade", "available": "on", "addons": json.dumps([{"name": "Large", "price": "abc"}])}, state=True)
+check("add-on with a bad price is refused", not q("select 1 from menu_addons where name='Large'"))
+act(owner, "/owner/menu", "saveMenu", {"id": ids["Iced Tea"], "name": "Iced Tea", "price": "40", "category": "Drinks", "description": "Homemade", "available": "on", "addons": json.dumps([{"name": "Large", "price": "15"}])}, state=True)
+large = q("select id from menu_addons where name='Large'")[0][0]
+s, h, _ = get(cust, "/order")
+check("customer menu marks dishes with add-ons", "Add-ons available" in text(h))
+
+def place2(name, lines):
+    return act(cust, "/order", "placeOrder", {"customer_name": name, "phone": "", "order_type": "dine-in", "table_no": "", "note": "", "cart": json.dumps(lines)}, state=True)
+place2("Wrong", [{"id": ids["Pork Adobo"], "qty": 1, "addons": [large]}])
+check("an add-on from another dish is refused", not q("select 1 from orders where customer_name='Wrong'"))
+place2("Wrong", [{"id": ids["Pork Adobo"], "qty": 1, "addons": [ad["Atchara"][0]]}])
+check("a sold-out add-on is refused", not q("select 1 from orders where customer_name='Wrong'"))
+s, h, hd = place2("Lito", [
+    {"id": ids["Pork Adobo"], "qty": 2, "addons": [ad["Extra rice"][0], ad["Egg"][0], ad["Egg"][0]]},  # a repeated add-on counts once
+    {"id": ids["Pork Adobo"], "qty": 1},
+    {"id": ids["Iced Tea"], "qty": 1, "addons": [large]},
+])
+lito = q("select id, total_cents, token from orders where customer_name='Lito'")
+check("add-on prices are added to the total (2×155 + 120 + 55 = ₱485)", lito and lito[0][1] == 48500, lito)
+lito_id, _, lito_tok = lito[0]
+s, h, _ = get(cust, f"/order/{lito_tok}"); t = text(h)
+check("tracker shows each dish with its add-ons and line total", re.search(r"Pork Adobo \+ ?Extra rice ?₱20\.00 · \+ ?Egg ?₱15\.00 ₱310\.00", t) and "₱485.00" in t, t[:600])
+s, h, _ = get(owner, "/owner"); t = text(h)
+check("orders board shows the add-ons", "+ Extra rice, Egg" in t and "+ Large" in t, t[:600])
+
+# renaming an add-on and removing one keeps old orders as they were
+act(owner, "/owner/menu", "saveMenu", {"id": ids["Pork Adobo"], "name": "Pork Adobo", "price": "120", "category": "Rice meals", "description": "", "available": "on",
+    "addons": json.dumps([{"id": ad["Extra rice"][0], "name": "Garlic rice", "price": "25", "available": True}])}, state=True)
+now_addons = q("select id, name, price_cents from menu_addons where menu_item_id=?", ids["Pork Adobo"])
+check("editing keeps the add-on and removes the others", now_addons == [(ad["Extra rice"][0], "Garlic rice", 2500)], now_addons)
+s, h, _ = get(cust, f"/order/{lito_tok}")
+check("past orders keep the add-ons as ordered", "Extra rice" in text(h) and "Egg" in text(h) and "₱485.00" in text(h))
+act(owner, "/owner/menu", "saveMenu", {"id": ids["Pork Adobo"], "name": "Pork Adobo", "price": "120", "category": "Rice meals", "description": "", "available": "on"}, state=True)
+check("saving without the add-ons field leaves add-ons alone", q("select count(*) from menu_addons where menu_item_id=?", ids["Pork Adobo"])[0][0] == 1)
+
+for st_ in ["preparing", "ready", "completed"]:
+    act(owner, "/owner", "updateOrderStatus", {"id": lito_id, "status": st_})
+s, h, _ = get(owner, "/owner/reports"); t = text(h)
+check("today's cash includes add-ons (₱280 + ₱485 = ₱765)", "Today ₱765.00" in t, t[:300])
+check("reports list add-ons sold", "Add-ons sold" in t and re.search(r"\+ ?Extra rice 2 · ₱40\.00", t) and re.search(r"\+ ?Egg 2 · ₱30\.00", t) and re.search(r"\+ ?Large 1 · ₱15\.00", t), t[t.find("Best sellers"):][:400])
+check("best sellers count add-ons in sales (Pork Adobo 5 sold, ₱670)", re.search(r"Pork Adobo 5 sold · ₱670\.00", t), t[t.find("Best sellers"):][:300])
+s, csv, _ = get(owner, f"/owner/reports/export?from={today}&to={today}")
+check("sales download lists add-ons", "2 x Pork Adobo (+ Extra rice, Egg)" in csv and "1 x Pork Adobo; " in csv and "1 x Iced Tea (+ Large)" in csv, [l for l in csv.splitlines() if "Lito" in l])
+
 # ---------- sign out ----------
 s, h, _ = get(owner, "/owner")
 lf = [x for x in forms(h) if any(k.startswith("$ACTION_ID_") for k in x["fields"])][0]

@@ -2,7 +2,7 @@
 
 import { useActionState, useEffect, useMemo, useOptimistic, useRef, useState, useTransition } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ImagePlus, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { ImagePlus, Pencil, Plus, Search, Sparkles, Trash2, X } from "lucide-react";
 import { removeMenuItem, saveMenu, toggleAvailable, type MenuFormState } from "@/app/actions";
 import { peso } from "@/lib/format";
 import FoodImage from "@/components/ui/FoodImage";
@@ -10,6 +10,7 @@ import Sheet from "@/components/ui/Sheet";
 import Switch from "@/components/ui/Switch";
 import { useToast } from "@/components/ui/Toast";
 
+type Addon = { id: number; name: string; price_cents: number; available: number };
 type Item = {
   id: number;
   name: string;
@@ -18,6 +19,7 @@ type Item = {
   price_cents: number;
   available: number;
   image_version: number;
+  addons: Addon[];
 };
 
 export default function MenuManager({ menu }: { menu: Item[] }) {
@@ -128,6 +130,15 @@ function DishCard({ item: m, onEdit }: { item: Item; onEdit: () => void }) {
           </div>
           <span className="font-display text-lg font-bold text-clay-700">{peso(m.price_cents)}</span>
         </div>
+        {m.addons.length > 0 && (
+          <div className="flex flex-wrap gap-1.5" aria-label="Add-ons">
+            {m.addons.map((a) => (
+              <span key={a.id} className={`chip bg-cream-2 text-ink-soft ${a.available ? "" : "line-through opacity-60"}`}>
+                + {a.name} {peso(a.price_cents)}
+              </span>
+            ))}
+          </div>
+        )}
         <div className="flex items-center gap-2 border-t border-line pt-3">
           <Switch
             checked={available}
@@ -200,6 +211,9 @@ function DishForm({ item, categories, onSaved }: { item?: Item; categories: stri
   const [photo, setPhoto] = useState<string | null>(null);
   const [removePhoto, setRemovePhoto] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [addons, setAddons] = useState<AddonRow[]>(() =>
+    (item?.addons ?? []).map((a) => ({ key: `a${a.id}`, id: a.id, name: a.name, price: (a.price_cents / 100).toFixed(2), available: !!a.available })),
+  );
   const fileRef = useRef<HTMLInputElement>(null);
   const toast = useToast();
 
@@ -218,6 +232,7 @@ function DishForm({ item, categories, onSaved }: { item?: Item; categories: stri
       <input type="hidden" name="image_data" value={photo ?? ""} />
       <input type="hidden" name="remove_image" value={removePhoto && !photo ? "1" : ""} />
       <input type="hidden" name="available" value={available ? "on" : ""} />
+      <input type="hidden" name="addons" value={JSON.stringify(addons.map(({ id, name, price, available }) => ({ id, name, price, available })))} />
 
       <div>
         <span className="label">Photo</span>
@@ -301,6 +316,7 @@ function DishForm({ item, categories, onSaved }: { item?: Item; categories: stri
         <label className="label" htmlFor="description">Description <span className="font-normal">(optional)</span></label>
         <textarea id="description" name="description" maxLength={300} rows={2} defaultValue={item?.description} className="input resize-none" placeholder="What makes it special?" />
       </div>
+      <AddonsEditor rows={addons} onChange={setAddons} />
       <div className="flex items-center justify-between rounded-2xl bg-white p-3.5 shadow-soft">
         <div>
           <div className="text-sm font-semibold">Available to order</div>
@@ -321,5 +337,65 @@ function DishForm({ item, categories, onSaved }: { item?: Item; categories: stri
         {pending ? "Saving…" : item ? "Save changes" : "Add to menu"}
       </button>
     </form>
+  );
+}
+
+type AddonRow = { key: string; id?: number; name: string; price: string; available: boolean };
+
+let rowSeq = 0;
+
+/** Extras a customer can add to this dish, like extra rice or an egg. Each one adds its price to the dish. */
+function AddonsEditor({ rows, onChange }: { rows: AddonRow[]; onChange: (rows: AddonRow[]) => void }) {
+  const update = (key: string, patch: Partial<AddonRow>) => onChange(rows.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  const add = (name = "", price = "") => onChange([...rows, { key: `n${++rowSeq}`, name, price, available: true }]);
+  const ideas = [
+    ["Extra rice", "20"],
+    ["Egg", "15"],
+    ["Extra sauce", "10"],
+  ].filter(([n]) => !rows.some((r) => r.name.toLowerCase() === n.toLowerCase()));
+
+  return (
+    <fieldset className="rounded-3xl border border-line bg-white/60 p-4">
+      <legend className="flex items-center gap-1.5 px-1 text-[13px] font-semibold text-ink-soft">
+        <Sparkles className="size-4 text-clay-500" /> Add-ons <span className="font-normal">(optional)</span>
+      </legend>
+      <p className="mb-3 text-xs text-ink-soft">Customers can tick these when they order this dish. The price is added to the dish.</p>
+      <ul className="space-y-2">
+        <AnimatePresence initial={false}>
+          {rows.map((r) => (
+            <motion.li key={r.key} layout initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
+              <div className="flex items-center gap-2" data-testid="addon-row">
+                <input
+                  aria-label="Add-on name"
+                  value={r.name}
+                  maxLength={60}
+                  onChange={(e) => update(r.key, { name: e.target.value })}
+                  placeholder="e.g. Extra rice"
+                  className={`input min-w-0 flex-1 py-2.5 ${r.available ? "" : "text-ink-soft line-through"}`}
+                />
+                <div className="relative w-24 shrink-0">
+                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-semibold text-ink-soft">₱</span>
+                  <input aria-label={`${r.name || "Add-on"} price`} value={r.price} inputMode="decimal" onChange={(e) => update(r.key, { price: e.target.value })} placeholder="0" className="input py-2.5 pl-7" />
+                </div>
+                <Switch checked={r.available} onChange={(v) => update(r.key, { available: v })} label={`${r.name || "Add-on"} available`} />
+                <button type="button" aria-label={`Remove ${r.name || "add-on"}`} onClick={() => onChange(rows.filter((x) => x.key !== r.key))} className="grid size-9 shrink-0 place-items-center rounded-full text-ink-soft hover:bg-red-50 hover:text-red-600">
+                  <X className="size-4" />
+                </button>
+              </div>
+            </motion.li>
+          ))}
+        </AnimatePresence>
+      </ul>
+      <div className="mt-3 flex flex-wrap items-center gap-1.5">
+        <button type="button" onClick={() => add()} className="btn-ghost px-3 py-1.5 text-xs">
+          <Plus className="size-3.5" /> Add an add-on
+        </button>
+        {ideas.map(([n, p]) => (
+          <button key={n} type="button" onClick={() => add(n, p)} className="chip bg-cream-2 text-ink-soft hover:text-ink">
+            + {n}
+          </button>
+        ))}
+      </div>
+    </fieldset>
   );
 }
