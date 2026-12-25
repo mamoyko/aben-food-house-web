@@ -33,6 +33,10 @@ What's already set up in this folder:
 
 Customers go to `https://<your-address>/order`, which is what the QR code opens.
 
+## Discord sign-in (optional)
+
+See [DISCORD.md](DISCORD.md). It needs two more variables, and a redirect address set in Discord.
+
 ## Using your own domain later
 
 Add it in **Settings → Networking → Custom Domain**, then set the variable `PUBLIC_URL=https://your-domain` so the QR code uses it, and print the QR again. Old printed codes keep working as long as the Railway address stays attached.

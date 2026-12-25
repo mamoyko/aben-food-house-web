@@ -2,7 +2,7 @@
 
 A small Next.js app for one foodhouse, built mobile-first.
 
-- **Customers** scan the QR code and get the menu on their phone: dish photos, search, category tabs and a "Popular" badge on best sellers. They tap + to fill a cart (kept on the phone if they leave), pick add-ons like extra rice or egg where the dish has them, choose dine in or pick up, and pay **cash** when served. Their order page tracks it live: Received → Cooking → Ready → Paid.
+- **Customers** scan the QR code and get the menu on their phone: dish photos, search, category tabs and a "Popular" badge on best sellers. They tap + to fill a cart (kept on the phone if they leave), pick add-ons like extra rice or egg where the dish has them, choose dine in or pick up, and pay **cash** when served. They can order as guests or sign in with Discord to keep a **My orders** list ([DISCORD.md](DISCORD.md) has the setup). Their order page tracks it live: Received → Cooking → Ready → Paid.
 - **Owner** signs in with one password and can:
   - run the kitchen from an orders board (New / Cooking / Ready) that refreshes every few seconds, with an optional chime, "x min ago" timers and a confirm step before cancelling (`/owner`)
   - add, edit and delete dishes with photos and add-ons (name and price, each can be marked sold out), and switch a dish to sold out with one tap (`/owner/menu`)
@@ -44,6 +44,7 @@ See **[RAILWAY.md](RAILWAY.md)** for step-by-step hosting on Railway with a save
 | `OWNER_PASSWORD` | Owner sign-in password. Changing it signs every device out. |
 | `SESSION_SECRET` | Optional extra secret for the sign-in cookie. |
 | `PUBLIC_URL` | The app's public address. Used in the QR code, and turns on secure cookies when it starts with `https://`. On Railway the generated domain is used if this is empty. |
+| `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Optional. Turn on "Sign in with Discord" for customers. See [DISCORD.md](DISCORD.md). |
 | `DB_PATH` | Where the SQLite file lives (default `./data/foodhouse.db`, or the Railway volume when one is attached). |
 | `NEXT_PUBLIC_SHOP_NAME` | Starting shop name and browser tab title (read at build time). The owner can change the name and tagline any time under **Shop**. |
 | `TZ_OFFSET_HOURS` | Report time zone offset, default `8` (Manila). |
@@ -65,4 +66,4 @@ Because it is a file, host the app somewhere with a **persistent disk** (this pr
 
 ## Tests
 
-`tests/e2e.py` drives a running production build over HTTP: sign-in, shop settings, dish photos, sold out, QR decode, ordering, price tampering, pausing orders, status changes, the CSV download and report totals across day, week and month edges in Manila time. Run `npm run build`, start the app with `OWNER_PASSWORD=test123 DB_PATH=/tmp/fh-test/test.db PORT=3100 npm start`, then run `DB=/tmp/fh-test/test.db python3 tests/e2e.py` (the QR check needs `npm i jsqr pngjs` where `qrdecode.js` can find them).
+`tests/e2e_discord.py` checks Discord sign-in against a stand-in for Discord (start command in the file). `tests/e2e.py` drives a running production build over HTTP: sign-in, shop settings, dish photos, sold out, QR decode, ordering, price tampering, pausing orders, status changes, the CSV download and report totals across day, week and month edges in Manila time. Run `npm run build`, start the app with `OWNER_PASSWORD=test123 DB_PATH=/tmp/fh-test/test.db PORT=3100 npm start`, then run `DB=/tmp/fh-test/test.db python3 tests/e2e.py` (the QR check needs `npm i jsqr pngjs` where `qrdecode.js` can find them).

@@ -86,6 +86,22 @@ function open(): Database.Database {
   const oiCols = (db.prepare("PRAGMA table_info(order_items)").all() as { name: string }[]).map((c) => c.name);
   if (!oiCols.includes("addons")) db.exec("ALTER TABLE order_items ADD COLUMN addons TEXT NOT NULL DEFAULT '[]'");
   if (!oiCols.includes("addons_cents")) db.exec("ALTER TABLE order_items ADD COLUMN addons_cents INTEGER NOT NULL DEFAULT 0");
+
+  // Customers who sign in with Discord. Guests have no row here.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS customers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      discord_id TEXT NOT NULL UNIQUE,
+      username TEXT NOT NULL,
+      display_name TEXT NOT NULL DEFAULT '',
+      avatar TEXT,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      last_login_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    );
+  `);
+  const oCols = (db.prepare("PRAGMA table_info(orders)").all() as { name: string }[]).map((c) => c.name);
+  if (!oCols.includes("customer_id")) db.exec("ALTER TABLE orders ADD COLUMN customer_id INTEGER REFERENCES customers(id)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_id)");
   return db;
 }
 

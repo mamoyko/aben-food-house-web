@@ -13,6 +13,7 @@ import {
   setOrderStatus,
 } from "@/lib/data";
 import { STATUSES, type OrderStatus } from "@/lib/format";
+import { currentCustomer, endCustomerSession } from "@/lib/customer";
 
 function text(fd: FormData, key: string, max = 200): string {
   return String(fd.get(key) ?? "").trim().slice(0, max);
@@ -50,12 +51,18 @@ export async function placeOrder(_prev: PlaceOrderState, fd: FormData): Promise<
 
   let token: string;
   try {
-    token = createOrder({ customer_name, phone, order_type, table_no, note, lines }).token;
+    const customer = await currentCustomer(); // null when ordering as a guest
+    token = createOrder({ customer_name, phone, order_type, table_no, note, lines, customer_id: customer?.id ?? null }).token;
   } catch (e) {
     return { error: e instanceof Error ? e.message : "Could not place the order." };
   }
   revalidatePath("/owner");
   redirect(`/order/${token}?new=1`);
+}
+
+export async function customerSignOut() {
+  await endCustomerSession();
+  redirect("/order");
 }
 
 /* ---------- owner: sign-in ---------- */

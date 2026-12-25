@@ -1,24 +1,30 @@
 import { Suspense } from "react";
 import { connection } from "next/server";
 import { getSettings, listMenu, popularItemIds } from "@/lib/data";
+import { avatarUrl, currentCustomer } from "@/lib/customer";
+import { discordEnabled } from "@/lib/discord";
 import OrderApp from "./OrderApp";
 
 export const metadata = { title: "Menu" };
 
-export default function OrderPage() {
+export default function OrderPage({ searchParams }: PageProps<"/order">) {
   return (
     <Suspense fallback={<MenuSkeleton />}>
-      <Menu />
+      <Menu searchParams={searchParams} />
     </Suspense>
   );
 }
 
-async function Menu() {
+async function Menu({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   await connection();
+  const sp = await searchParams;
   const settings = getSettings();
   const menu = listMenu();
   const popular = popularItemIds(3);
-  return <OrderApp menu={menu} popular={popular} settings={settings} />;
+  const c = await currentCustomer();
+  const customer = c ? { name: c.display_name || c.username, username: c.username, avatar: avatarUrl(c) } : null;
+  const signin = typeof sp.signin === "string" ? sp.signin : null;
+  return <OrderApp menu={menu} popular={popular} settings={settings} customer={customer} discord={discordEnabled()} signin={signin} />;
 }
 
 function MenuSkeleton() {

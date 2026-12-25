@@ -8,6 +8,7 @@ import { updateOrderStatus } from "@/app/actions";
 import AutoRefresh from "@/components/AutoRefresh";
 import { localTime, peso, STATUS_LABEL, type OrderStatus } from "@/lib/format";
 import { useToast } from "@/components/ui/Toast";
+import { DiscordMark } from "@/components/ui/Discord";
 
 type Order = {
   id: number;
@@ -19,6 +20,7 @@ type Order = {
   status: OrderStatus;
   total_cents: number;
   created_at: string;
+  discord_username?: string | null;
   items: { name: string; price_cents: number; qty: number; addons: { name: string; price_cents: number }[]; addons_cents: number }[];
 };
 
@@ -259,6 +261,11 @@ function OrderCard({ order: o, now, fresh }: { order: Order; now: number; fresh:
             <span className={`inline-flex items-center gap-1 ${late ? "font-semibold text-red-600" : ""}`}>
               <Clock className="size-3" /> {ago(o.created_at, now)}
             </span>
+            {o.discord_username && (
+              <span className="chip bg-[#eef0ff] px-2 py-0.5 text-[#4752c4]" title="Signed in with Discord">
+                <DiscordMark className="size-3" /> @{o.discord_username}
+              </span>
+            )}
             {o.phone && (
               <a href={`tel:${o.phone}`} className="inline-flex items-center gap-1 hover:text-ink">
                 <Phone className="size-3" /> {o.phone}

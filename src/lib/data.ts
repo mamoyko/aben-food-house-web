@@ -32,6 +32,8 @@ export type Order = {
   total_cents: number;
   created_at: string;
   completed_at: string | null;
+  customer_id: number | null;
+  discord_username?: string | null;
 };
 
 export type ChosenAddon = { name: string; price_cents: number };
@@ -180,6 +182,7 @@ export function createOrder(input: {
   order_type: string;
   table_no: string;
   note: string;
+  customer_id?: number | null;
   lines: { menu_item_id: number; qty: number; addon_ids?: number[] }[];
 }): { token: string } {
   const conn = db();
@@ -204,9 +207,9 @@ export function createOrder(input: {
     const token = crypto.randomBytes(12).toString("base64url");
     const res = conn
       .prepare(
-        "INSERT INTO orders (token, customer_name, phone, order_type, table_no, note, total_cents) VALUES (?,?,?,?,?,?,?)",
+        "INSERT INTO orders (token, customer_name, phone, order_type, table_no, note, total_cents, customer_id) VALUES (?,?,?,?,?,?,?,?)",
       )
-      .run(token, input.customer_name, input.phone, input.order_type, input.table_no, input.note, total);
+      .run(token, input.customer_name, input.phone, input.order_type, input.table_no, input.note, total, input.customer_id ?? null);
     const ins = conn.prepare("INSERT INTO order_items (order_id, menu_item_id, name, price_cents, qty, addons, addons_cents) VALUES (?,?,?,?,?,?,?)");
     for (const p of priced) ins.run(res.lastInsertRowid, p.id, p.name, p.price_cents, p.qty, JSON.stringify(p.addons), p.addons_cents);
     return { token };
@@ -239,12 +242,12 @@ export function getOrderByToken(token: string): OrderWithItems | undefined {
 }
 
 export function listOrders(view: "open" | "today" | "all" | "done"): OrderWithItems[] {
-  let sql = "SELECT * FROM orders";
-  if (view === "open") sql += " WHERE status IN ('new','preparing','ready') ORDER BY created_at ASC";
+  let sql = "SELECT orders.*, c.username AS discord_username FROM orders LEFT JOIN customers c ON c.id = orders.customer_id";
+  if (view === "open") sql += " WHERE orders.status IN ('new','preparing','ready') ORDER BY orders.created_at ASC";
   else if (view === "today")
-    sql += ` WHERE date(created_at, '${OFFSET}') = date('now', '${OFFSET}') ORDER BY created_at DESC`;
-  else if (view === "done") sql += " WHERE status IN ('completed','cancelled') ORDER BY created_at DESC LIMIT 100";
-  else sql += " ORDER BY created_at DESC LIMIT 200";
+    sql += ` WHERE date(orders.created_at, '${OFFSET}') = date('now', '${OFFSET}') ORDER BY orders.created_at DESC`;
+  else if (view === "done") sql += " WHERE orders.status IN ('completed','cancelled') ORDER BY orders.created_at DESC LIMIT 100";
+  else sql += " ORDER BY orders.created_at DESC LIMIT 200";
   return attachItems(db().prepare(sql).all() as Order[]);
 }
 
@@ -398,4 +401,27 @@ export function topAddons(p: Period, periodKey: string) {
         GROUP BY addon_name ORDER BY qty DESC, addon_name LIMIT 8`,
     )
     .all(periodKey) as { addon_name: string; qty: number; sales_cents: number }[];
+}
+
+/* ---------- customers (Discord sign-in) ---------- */
+
+export type Customer = { id: number; discord_id: string; username: string; display_name: string; avatar: string | null };
+
+export function upsertDiscordCustomer(u: { discord_id: string; username: string; display_name: string; avatar: string | null }): Customer {
+  db()
+    .prepare(
+      `INSERT INTO customers (discord_id, username, display_name, avatar) VALUES (?,?,?,?)
+       ON CONFLICT(discord_id) DO UPDATE SET username = excluded.username, display_name = excluded.display_name,
+         avatar = excluded.avatar, last_login_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
+    )
+    .run(u.discord_id, u.username, u.display_name, u.avatar);
+  return db().prepare("SELECT id, discord_id, username, display_name, avatar FROM customers WHERE discord_id = ?").get(u.discord_id) as Customer;
+}
+
+export function getCustomer(id: number): Customer | undefined {
+  return db().prepare("SELECT id, discord_id, username, display_name, avatar FROM customers WHERE id = ?").get(id) as Customer | undefined;
+}
+
+export function listCustomerOrders(customerId: number): OrderWithItems[] {
+  return attachItems(db().prepare("SELECT * FROM orders WHERE customer_id = ? ORDER BY created_at DESC LIMIT 50").all(customerId) as Order[]);
 }

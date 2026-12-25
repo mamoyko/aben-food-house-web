@@ -26,11 +26,11 @@ function secret(): string {
   return process.env.SESSION_SECRET || `aben-foodhouse:${password()}`;
 }
 
-function sign(value: string): string {
+export function sign(value: string): string {
   return crypto.createHmac("sha256", secret()).update(value).digest("base64url");
 }
 
-function safeEqual(a: string, b: string): boolean {
+export function safeEqual(a: string, b: string): boolean {
   const ab = Buffer.from(a);
   const bb = Buffer.from(b);
   return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);
@@ -40,16 +40,18 @@ export function checkPassword(input: string): boolean {
   return safeEqual(sign(input), sign(password()));
 }
 
+export const cookieOptions = (maxAge: number) => ({
+  httpOnly: true,
+  sameSite: "lax" as const,
+  // Secure cookies need https, so only turn them on when the app has an https address.
+  secure: (publicUrl() ?? "").startsWith("https://"),
+  path: "/",
+  maxAge,
+});
+
 export async function startSession() {
   const exp = String(Math.floor(Date.now() / 1000) + MAX_AGE);
-  (await cookies()).set(COOKIE, `${exp}.${sign(exp)}`, {
-    httpOnly: true,
-    sameSite: "lax",
-    // Secure cookies need https, so only turn them on when the app has an https address.
-    secure: (publicUrl() ?? "").startsWith("https://"),
-    path: "/",
-    maxAge: MAX_AGE,
-  });
+  (await cookies()).set(COOKIE, `${exp}.${sign(exp)}`, cookieOptions(MAX_AGE));
 }
 
 export async function endSession() {

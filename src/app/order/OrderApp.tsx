@@ -1,9 +1,11 @@
 "use client";
 
 import { useActionState, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
-import { Banknote, Check, Flame, Minus, Plus, Search, ShoppingBag, Sparkles, Store, Trash2, UtensilsCrossed, X } from "lucide-react";
-import { placeOrder, type PlaceOrderState } from "@/app/actions";
+import { Banknote, Check, Flame, Minus, Plus, Receipt, Search, ShoppingBag, Sparkles, Store, Trash2, UtensilsCrossed, X } from "lucide-react";
+import { customerSignOut, placeOrder, type PlaceOrderState } from "@/app/actions";
+import { DiscordButton, DiscordMark } from "@/components/ui/Discord";
 import { peso } from "@/lib/format";
 import FoodImage from "@/components/ui/FoodImage";
 import Sheet from "@/components/ui/Sheet";
@@ -21,6 +23,7 @@ type Item = {
   addons: Addon[];
 };
 type Settings = { shop_name: string; tagline: string; accepting_orders: boolean };
+type Customer = { name: string; username: string; avatar: string | null } | null;
 /** One line of the cart: a dish with one set of add-ons. The same dish with other add-ons is another line. */
 type CartLine = { key: string; id: number; qty: number; addons: number[] };
 type Line = { key: string; item: Item; qty: number; addons: Addon[]; unit: number };
@@ -32,8 +35,39 @@ const slug = (s: string) => "cat-" + s.toLowerCase().replace(/[^a-z0-9]+/g, "-")
 const keyOf = (id: number, addons: number[]) => `${id}:${[...addons].sort((a, b) => a - b).join(",")}`;
 const availableAddons = (m: Item) => m.addons.filter((a) => a.available);
 
-export default function OrderApp({ menu, popular, settings }: { menu: Item[]; popular: number[]; settings: Settings }) {
+export default function OrderApp({
+  menu,
+  popular,
+  settings,
+  customer,
+  discord,
+  signin,
+}: {
+  menu: Item[];
+  popular: number[];
+  settings: Settings;
+  customer: Customer;
+  discord: boolean;
+  signin: string | null;
+}) {
   const toast = useToast();
+
+  // Say how a Discord sign-in went, once, then tidy the address bar.
+  useEffect(() => {
+    if (!signin) return;
+    const msg: Record<string, [string, "ok" | "error"]> = {
+      ok: [customer ? `Signed in as ${customer.name}` : "Signed in", "ok"],
+      cancelled: ["Discord sign-in was cancelled", "error"],
+      failed: ["Discord sign-in didn't work. You can order as a guest.", "error"],
+      unavailable: ["Discord sign-in isn't set up yet. You can order as a guest.", "error"],
+    };
+    const m = msg[signin];
+    if (m) toast(m[0], m[1]);
+    const u = new URL(window.location.href);
+    u.searchParams.delete("signin");
+    window.history.replaceState(null, "", u.pathname + u.search + u.hash);
+  }, [signin]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const [cart, setCart] = useState<CartLine[]>([]);
   const [picking, setPicking] = useState<Item | null>(null);
   const [query, setQuery] = useState("");
@@ -137,6 +171,7 @@ export default function OrderApp({ menu, popular, settings }: { menu: Item[]; po
       <header className="banig relative overflow-hidden px-5 pt-10 pb-16 text-white">
         <div className="pointer-events-none absolute -right-10 -top-14 size-56 rounded-full bg-turmeric/30 blur-3xl" />
         <div className="relative mx-auto max-w-3xl">
+          <AccountBar customer={customer} discord={discord} />
           <motion.h1 initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="text-3xl font-extrabold sm:text-4xl">
             {settings.shop_name}
           </motion.h1>
@@ -276,7 +311,7 @@ export default function OrderApp({ menu, popular, settings }: { menu: Item[]; po
         )}
       </AnimatePresence>
 
-      <CheckoutSheet open={sheet} onClose={() => setSheet(false)} lines={lines} total={total} onChange={change} canOrder={open} />
+      <CheckoutSheet open={sheet} onClose={() => setSheet(false)} lines={lines} total={total} onChange={change} canOrder={open} customer={customer} discord={discord} />
       <AddonSheet
         item={picking}
         onClose={() => setPicking(null)}
@@ -406,6 +441,8 @@ function CheckoutSheet({
   total,
   onChange,
   canOrder,
+  customer,
+  discord,
 }: {
   open: boolean;
   onClose: () => void;
@@ -413,6 +450,8 @@ function CheckoutSheet({
   total: number;
   onChange: (key: string, d: number) => void;
   canOrder: boolean;
+  customer: Customer;
+  discord: boolean;
 }) {
   const [state, action, pending] = useActionState<PlaceOrderState, FormData>(placeOrder, {});
   const [orderType, setOrderType] = useState<"dine-in" | "pickup">("dine-in");
@@ -422,9 +461,9 @@ function CheckoutSheet({
     try {
       const d = JSON.parse(localStorage.getItem(DETAILS_KEY) || "{}");
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      setDetails({ customer_name: d.customer_name ?? "", phone: d.phone ?? "" });
+      setDetails({ customer_name: d.customer_name || customer?.name || "", phone: d.phone ?? "" });
     } catch {}
-  }, []);
+  }, [customer?.name]);
 
   useEffect(() => {
     if (lines.length === 0 && open) onClose();
@@ -490,6 +529,21 @@ function CheckoutSheet({
         onSubmit={() => localStorage.setItem(DETAILS_KEY, JSON.stringify(details))}
         className="mt-5 space-y-4"
       >
+        {customer ? (
+          <div className="flex items-center gap-3 rounded-2xl bg-[#eef0ff] px-4 py-3 text-sm" data-testid="signed-in-note">
+            <DiscordMark className="size-5 text-[#5865F2]" />
+            <span className="flex-1">
+              Ordering as <b>{customer.name}</b>. This order is saved to your account.
+            </span>
+          </div>
+        ) : (
+          discord && (
+            <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-white px-4 py-3 text-sm shadow-soft" data-testid="guest-note">
+              <span className="flex-1 text-ink-soft">Ordering as a guest. Sign in to keep your past orders.</span>
+              <DiscordButton next="/order" small />
+            </div>
+          )
+        )}
         <input type="hidden" name="cart" value={JSON.stringify(lines.map((l) => ({ id: l.item.id, qty: l.qty, addons: l.addons.map((a) => a.id) })))} />
         <div>
           <label className="label" htmlFor="customer_name">Your name</label>
@@ -636,5 +690,37 @@ function AddonPicker({ item, onAdd }: { item: Item; onAdd: (addons: number[], qt
         </motion.span>
       </button>
     </div>
+  );
+}
+
+function AccountBar({ customer, discord }: { customer: Customer; discord: boolean }) {
+  if (customer) {
+    return (
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mb-5 flex items-center justify-end gap-2" data-testid="account-bar">
+        <Link href="/order/mine" className="chip bg-white/15 py-1.5 text-white hover:bg-white/25">
+          <Receipt className="size-3.5" /> My orders
+        </Link>
+        <span className="chip bg-white py-1 pl-1 text-ink">
+          {customer.avatar ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={customer.avatar} alt="" className="size-6 rounded-full" />
+          ) : (
+            <span className="grid size-6 place-items-center rounded-full bg-[#5865F2] text-white">
+              <DiscordMark className="size-3.5" />
+            </span>
+          )}
+          <span className="max-w-28 truncate">{customer.name}</span>
+        </span>
+        <form action={customerSignOut}>
+          <button className="chip bg-white/15 py-1.5 text-white hover:bg-white/25">Sign out</button>
+        </form>
+      </motion.div>
+    );
+  }
+  if (!discord) return null;
+  return (
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mb-5 flex justify-end" data-testid="account-bar">
+      <DiscordButton next="/order" />
+    </motion.div>
   );
 }
