@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { requireOwner } from "@/lib/auth";
 import { listOrders, todaySummary } from "@/lib/data";
+import { discordBotEnabled } from "@/lib/discord";
 import OrdersBoard from "@/components/owner/OrdersBoard";
 
 export const metadata = { title: "Orders" };
@@ -29,5 +30,5 @@ async function Orders({ searchParams }: { searchParams: Promise<Record<string, s
   const sp = await searchParams;
   const view = sp.view === "done" ? "done" : "open";
   const orders = listOrders(view);
-  return <OrdersBoard view={view} orders={orders} summary={todaySummary()} />;
+  return <OrdersBoard view={view} orders={orders} summary={todaySummary()} botReady={discordBotEnabled()} />;
 }

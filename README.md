@@ -8,7 +8,8 @@ A small Next.js app for one foodhouse, built mobile-first.
   - add, edit and delete dishes with photos and add-ons (name and price, each can be marked sold out), and switch a dish to sold out with one tap (`/owner/menu`)
   - pause and reopen online orders from the top bar
   - see cash per day, week (Mon–Sun) and month with a chart, change vs the period before, average order, best sellers, add-ons sold, and download orders as a CSV file (`/owner/reports`)
-  - print or download a QR poster (`/owner/qr`) and change the shop name and tagline (`/owner/settings`)
+  - print or download a QR poster (`/owner/qr`), change the shop name and tagline, and upload a payment QR (GCash, Maya or bank) with a note (`/owner/settings`)
+  - send an order's invoice and the payment QR to a customer who signed in with Discord, as a Discord message (needs a Discord bot, see [DISCORD.md](DISCORD.md))
 
 Animations use Motion and turn into simple fades for people whose phones ask for less motion.
 
@@ -45,6 +46,7 @@ See **[RAILWAY.md](RAILWAY.md)** for step-by-step hosting on Railway with a save
 | `SESSION_SECRET` | Optional extra secret for the sign-in cookie. |
 | `PUBLIC_URL` | The app's public address. Used in the QR code, and turns on secure cookies when it starts with `https://`. On Railway the generated domain is used if this is empty. |
 | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Optional. Turn on "Sign in with Discord" for customers. See [DISCORD.md](DISCORD.md). |
+| `DISCORD_BOT_TOKEN`, `DISCORD_SERVER_INVITE` | Optional. Send invoices and the payment QR by Discord message. See [DISCORD.md](DISCORD.md). |
 | `DB_PATH` | Where the SQLite file lives (default `./data/foodhouse.db`, or the Railway volume when one is attached). |
 | `NEXT_PUBLIC_SHOP_NAME` | Starting shop name and browser tab title (read at build time). The owner can change the name and tagline any time under **Shop**. |
 | `TZ_OFFSET_HOURS` | Report time zone offset, default `8` (Manila). |
@@ -66,4 +68,4 @@ Because it is a file, host the app somewhere with a **persistent disk** (this pr
 
 ## Tests
 
-`tests/e2e_discord.py` checks Discord sign-in against a stand-in for Discord (start command in the file). `tests/e2e.py` drives a running production build over HTTP: sign-in, shop settings, dish photos, sold out, QR decode, ordering, price tampering, pausing orders, status changes, the CSV download and report totals across day, week and month edges in Manila time. Run `npm run build`, start the app with `OWNER_PASSWORD=test123 DB_PATH=/tmp/fh-test/test.db PORT=3100 npm start`, then run `DB=/tmp/fh-test/test.db python3 tests/e2e.py` (the QR check needs `npm i jsqr pngjs` where `qrdecode.js` can find them).
+`tests/e2e_discord.py` checks Discord sign-in and the payment QR against a stand-in for Discord, and `tests/e2e_bot.py` checks Discord invoices (start commands in the files). `tests/e2e.py` drives a running production build over HTTP: sign-in, shop settings, dish photos, sold out, QR decode, ordering, price tampering, pausing orders, status changes, the CSV download and report totals across day, week and month edges in Manila time. Run `npm run build`, start the app with `OWNER_PASSWORD=test123 DB_PATH=/tmp/fh-test/test.db PORT=3100 npm start`, then run `DB=/tmp/fh-test/test.db python3 tests/e2e.py` (the QR check needs `npm i jsqr pngjs` where `qrdecode.js` can find them).

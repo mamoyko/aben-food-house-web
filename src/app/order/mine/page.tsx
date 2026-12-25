@@ -4,7 +4,7 @@ import { ArrowLeft, ChevronRight, Receipt } from "lucide-react";
 import { customerSignOut } from "@/app/actions";
 import { avatarUrl, currentCustomer } from "@/lib/customer";
 import { listCustomerOrders } from "@/lib/data";
-import { discordEnabled } from "@/lib/discord";
+import { discordEnabled, serverInvite } from "@/lib/discord";
 import { localTime, peso, STATUS_LABEL } from "@/lib/format";
 import { DiscordButton, DiscordMark } from "@/components/ui/Discord";
 
@@ -68,6 +68,13 @@ async function Orders() {
           <button className="btn-ghost px-3 py-1.5 text-xs">Sign out</button>
         </form>
       </div>
+      {serverInvite() && (
+        <a href={serverInvite()!} target="_blank" rel="noreferrer" className="card flex items-center gap-3 border-[#5865F2]/30 bg-[#eef0ff] p-4 text-sm text-[#3c45a5]" data-testid="server-invite">
+          <DiscordMark className="size-5 shrink-0" />
+          <span className="flex-1">Join our Discord server to get your invoices and payment QR by message.</span>
+          <ChevronRight className="size-4" />
+        </a>
+      )}
       {orders.length === 0 ? (
         <div className="card flex flex-col items-center gap-2 p-8 text-center">
           <Receipt className="size-8 text-clay-500" />

@@ -30,6 +30,24 @@ Open your service → **Variables** and add:
 
 Railway redeploys after you save. Then open `/order` on your phone: a **Sign in with Discord** button shows at the top.
 
+## 3. Send invoices on Discord (optional)
+
+With a bot, the owner can send an order's invoice and the payment QR to a signed-in customer as a Discord message, from the orders board (**Send invoice on Discord**).
+
+1. In the same Discord application, open **Bot** in the left menu.
+2. Press **Reset Token** and copy the token. Treat it like a password: only paste it into Railway.
+3. Under **Installation** (or **OAuth2 → URL Generator**), choose the scope **bot**. No extra permissions are needed. Open the link it makes and add the bot to your shop's Discord server.
+4. On Railway → **Variables**, add:
+
+| Name | Value |
+| --- | --- |
+| `DISCORD_BOT_TOKEN` | the bot token from step 2 |
+| `DISCORD_SERVER_INVITE` | optional: an invite link to your server, like `https://discord.gg/abc123`. Signed-in customers see it on **My orders**. |
+
+Discord only lets a bot message someone who **shares a server with it** and allows **direct messages from server members** (Discord's privacy settings for that server). So ask customers to join your server. If Discord refuses, the orders board says so and nothing else changes; the customer can still see the payment QR on their order page.
+
+Upload the payment QR (GCash, Maya or bank) and a short "how to pay" note in the owner pages under **Shop → Payment QR**. Payments are confirmed by you: when the money arrives, press **Cash received** on the order as usual.
+
 ## What is stored
 
 Only Discord's basic profile (the `identify` permission): the Discord user id, username, display name and avatar. No email, no friends list, no servers, and no Discord token is kept after sign-in.
@@ -38,4 +56,6 @@ Only Discord's basic profile (the `identify` permission): the Discord user id, u
 
 - **"Discord sign-in didn't work"**: the redirect in step 6 doesn't match the address the app runs on, or the secret was copied wrong. The Railway deploy log shows a line starting with `[foodhouse] Discord sign-in failed`.
 - **No button on the menu**: one of the two Discord variables is missing.
+- **"Discord didn't accept the bot token"**: copy the token again (Bot → Reset Token) into `DISCORD_BOT_TOKEN`.
+- **"Discord won't let the bot message this customer"**: they haven't joined your server, or they turned off direct messages from server members.
 - Customers can always tap **Order as a guest**, so orders keep coming in either way.

@@ -14,6 +14,10 @@ import {
 } from "@/lib/data";
 import { STATUSES, type OrderStatus } from "@/lib/format";
 import { currentCustomer, endCustomerSession } from "@/lib/customer";
+import { discordBotEnabled, sendDiscordDm } from "@/lib/discord";
+import { getOrderForInvoice, getPaymentInfo, getPaymentQr, markInvoiceSent, savePayment } from "@/lib/data";
+import { peso } from "@/lib/format";
+import { publicUrl } from "@/lib/publicUrl";
 
 function text(fd: FormData, key: string, max = 200): string {
   return String(fd.get(key) ?? "").trim().slice(0, max);
@@ -179,4 +183,74 @@ export async function setAcceptingOrders(fd: FormData) {
   saveSettings({ accepting_orders: fd.get("accepting") === "1" });
   revalidatePath("/order");
   refresh();
+}
+
+/* ---------- owner: payment QR ---------- */
+
+export type PaymentState = { error?: string; ok?: boolean; savedAt?: number };
+
+export async function savePaymentSettings(_prev: PaymentState, fd: FormData): Promise<PaymentState> {
+  await requireOwner();
+  const note = text(fd, "payment_note", 200);
+  let qr: { data: Buffer; type: string } | null | undefined;
+  if (fd.get("remove_qr") === "1") qr = null;
+  else {
+    const raw = String(fd.get("qr_data") ?? "");
+    if (raw) {
+      const m = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(raw);
+      if (!m) return { error: "That picture could not be read. Please try a PNG or JPG." };
+      const data = Buffer.from(m[2], "base64");
+      if (data.length > MAX_IMAGE_BYTES) return { error: "That picture is too large. Please pick a smaller one." };
+      qr = { data, type: m[1] };
+    }
+  }
+  savePayment({ note, qr });
+  revalidatePath("/owner/settings");
+  return { ok: true, savedAt: Date.now() };
+}
+
+/* ---------- owner: send the invoice on Discord ---------- */
+
+export type InvoiceResult = { ok: boolean; message: string };
+
+export async function sendInvoice(orderId: number): Promise<InvoiceResult> {
+  await requireOwner();
+  const order = getOrderForInvoice(Math.trunc(Number(orderId)));
+  if (!order) return { ok: false, message: "That order wasn't found." };
+  if (!order.discord_id) return { ok: false, message: "This customer ordered as a guest, so there's no Discord account to send to." };
+  if (!discordBotEnabled()) return { ok: false, message: "The Discord bot isn't set up yet. Add DISCORD_BOT_TOKEN on Railway (see DISCORD.md)." };
+
+  const shop = getSettings();
+  const pay = getPaymentInfo();
+  const qr = pay.qr_version ? getPaymentQr() : undefined;
+  const lines = order.items.map((i) => {
+    const extra = i.addons.length ? ` (+ ${i.addons.map((a) => a.name).join(", ")})` : "";
+    return `${i.qty}× ${i.name}${extra} — ${peso(i.qty * (i.price_cents + i.addons_cents))}`;
+  });
+  const base = publicUrl();
+  const embed: Record<string, unknown> = {
+    title: `Invoice · Order #${order.id}`,
+    description: lines.join("\n").slice(0, 3500),
+    color: 0xc8430f,
+    fields: [
+      { name: "Total", value: peso(order.total_cents), inline: true },
+      { name: "Order", value: order.order_type === "pickup" ? "Pick up" : `Dine in${order.table_no ? `, table ${order.table_no}` : ""}`, inline: true },
+      { name: "How to pay", value: (pay.note || (qr ? "Scan the QR code below, or pay cash at the counter." : "Pay cash at the counter.")).slice(0, 1000) },
+    ],
+    footer: { text: shop.shop_name },
+    timestamp: new Date(order.created_at).toISOString(),
+  };
+  if (base) embed.url = `${base}/order/${order.token}`;
+  const ext = qr?.type === "image/jpeg" ? "jpg" : qr?.type === "image/webp" ? "webp" : "png";
+  if (qr) embed.image = { url: `attachment://payment-qr.${ext}` };
+
+  const result = await sendDiscordDm(order.discord_id, {
+    content: `Hi ${order.customer_name}! Here's your invoice from ${shop.shop_name}.`.slice(0, 1800),
+    embed,
+    file: qr ? { name: `payment-qr.${ext}`, data: qr.data, type: qr.type } : undefined,
+  });
+  if (!result.ok) return { ok: false, message: result.error };
+  markInvoiceSent(order.id);
+  refresh();
+  return { ok: true, message: `Invoice for #${order.id} sent to @${order.discord_username} on Discord` };
 }

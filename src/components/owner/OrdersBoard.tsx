@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
 import { Banknote, Bell, BellOff, ChefHat, ClipboardList, Clock, PartyPopper, Phone, RotateCcw, StickyNote, X } from "lucide-react";
-import { updateOrderStatus } from "@/app/actions";
+import { sendInvoice, updateOrderStatus } from "@/app/actions";
 import AutoRefresh from "@/components/AutoRefresh";
 import { localTime, peso, STATUS_LABEL, type OrderStatus } from "@/lib/format";
 import { useToast } from "@/components/ui/Toast";
@@ -21,6 +21,7 @@ type Order = {
   total_cents: number;
   created_at: string;
   discord_username?: string | null;
+  invoice_sent_at?: string | null;
   items: { name: string; price_cents: number; qty: number; addons: { name: string; price_cents: number }[]; addons_cents: number }[];
 };
 
@@ -78,10 +79,12 @@ export default function OrdersBoard({
   view,
   orders,
   summary,
+  botReady = false,
 }: {
   view: "open" | "done";
   orders: Order[];
   summary: { cash_cents: number; paid: number; open: number };
+  botReady?: boolean;
 }) {
   const now = useNow();
   const [sound, setSound] = useState(false);
@@ -185,7 +188,7 @@ export default function OrdersBoard({
                 <div className="space-y-3">
                   <AnimatePresence mode="popLayout" initial={false}>
                     {grouped[c.status].map((o) => (
-                      <OrderCard key={o.id} order={o} now={now} fresh={fresh.has(o.id)} />
+                      <OrderCard key={o.id} order={o} now={now} fresh={fresh.has(o.id)} botReady={botReady} />
                     ))}
                   </AnimatePresence>
                   {grouped[c.status].length === 0 && (
@@ -202,7 +205,7 @@ export default function OrdersBoard({
         <div className="card divide-y divide-line overflow-hidden">
           {orders.length === 0 && <p className="p-6 text-center text-sm text-ink-soft">No finished orders yet.</p>}
           {orders.map((o) => (
-            <DoneRow key={o.id} order={o} />
+            <DoneRow key={o.id} order={o} botReady={botReady} />
           ))}
         </div>
       )}
@@ -235,7 +238,31 @@ function useStatusAction() {
   return { pending, run };
 }
 
-function OrderCard({ order: o, now, fresh }: { order: Order; now: number; fresh: boolean }) {
+/** Sends this order's invoice and the payment QR to the customer's Discord. Only for signed-in customers. */
+function InvoiceButton({ order: o, botReady, compact }: { order: Order; botReady: boolean; compact?: boolean }) {
+  const [pending, start] = useTransition();
+  const toast = useToast();
+  if (!o.discord_username || !botReady) return null;
+  return (
+    <button
+      type="button"
+      disabled={pending}
+      onClick={() =>
+        start(async () => {
+          const r = await sendInvoice(o.id);
+          toast(r.message, r.ok ? "ok" : "error");
+        })
+      }
+      className={compact ? "inline-flex items-center gap-1 text-xs font-semibold text-[#4752c4] hover:underline" : "btn w-full border border-[#5865F2]/30 bg-[#eef0ff] text-[#3c45a5] hover:bg-[#e2e5ff]"}
+      data-testid="send-invoice"
+    >
+      <DiscordMark className={compact ? "size-3.5" : "size-4"} />
+      {pending ? "Sending…" : o.invoice_sent_at ? (compact ? "Resend invoice" : "Invoice sent · send again") : "Send invoice on Discord"}
+    </button>
+  );
+}
+
+function OrderCard({ order: o, now, fresh, botReady }: { order: Order; now: number; fresh: boolean; botReady: boolean }) {
   const next = NEXT[o.status];
   const { pending, run } = useStatusAction();
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -296,7 +323,10 @@ function OrderCard({ order: o, now, fresh }: { order: Order; now: number; fresh:
         </p>
       )}
 
-      <div className="mt-3 flex gap-2">
+      <div className="mt-3">
+        <InvoiceButton order={o} botReady={botReady} />
+      </div>
+      <div className="mt-2 flex gap-2">
         {next && (
           <button type="button" disabled={pending} onClick={() => run(o.id, next.status, `#${o.id} ${next.done}`)} className={`flex-1 ${next.status === "completed" ? "btn bg-leaf text-white hover:bg-leaf/90" : "btn-primary"}`}>
             {next.status === "completed" && <Banknote className="size-4" />}
@@ -324,7 +354,7 @@ function OrderCard({ order: o, now, fresh }: { order: Order; now: number; fresh:
   );
 }
 
-function DoneRow({ order: o }: { order: Order }) {
+function DoneRow({ order: o, botReady }: { order: Order; botReady: boolean }) {
   const { pending, run } = useStatusAction();
   const cancelled = o.status === "cancelled";
   return (
@@ -338,6 +368,7 @@ function DoneRow({ order: o }: { order: Order }) {
       </div>
       <span className={`chip ${cancelled ? "bg-red-50 text-red-700 line-through" : "bg-leaf-soft text-leaf"}`}>{STATUS_LABEL[o.status]}</span>
       <span className="w-24 text-right font-bold tabular-nums">{peso(o.total_cents)}</span>
+      {!cancelled && <InvoiceButton order={o} botReady={botReady} compact />}
       <button
         type="button"
         disabled={pending}

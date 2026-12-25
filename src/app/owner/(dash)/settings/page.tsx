@@ -1,7 +1,9 @@
 import { Suspense } from "react";
 import { requireOwner } from "@/lib/auth";
-import { getSettings } from "@/lib/data";
+import { getPaymentInfo, getSettings } from "@/lib/data";
+import { discordBotEnabled } from "@/lib/discord";
 import ShopForm from "@/components/owner/ShopForm";
+import PaymentForm from "@/components/owner/PaymentForm";
 
 export const metadata = { title: "Shop" };
 
@@ -23,6 +25,7 @@ async function Settings() {
         <p className="text-sm text-ink-soft">How your shop appears to customers.</p>
       </div>
       <ShopForm shopName={s.shop_name} tagline={s.tagline} />
+      <PaymentForm info={getPaymentInfo()} botReady={discordBotEnabled()} />
     </div>
   );
 }

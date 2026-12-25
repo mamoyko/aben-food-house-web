@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { motion } from "motion/react";
-import { Banknote, Check, ChefHat, CircleX, ClipboardList, PartyPopper, Plus } from "lucide-react";
+import { Banknote, Check, ChefHat, CircleX, ClipboardList, PartyPopper, Plus, QrCode } from "lucide-react";
 import AutoRefresh from "@/components/AutoRefresh";
 import { localTime, peso, STATUS_LABEL, type OrderStatus } from "@/lib/format";
 
@@ -34,7 +34,17 @@ const MESSAGE: Record<OrderStatus, string> = {
   cancelled: "This order was cancelled. Please ask our staff if this is a mistake.",
 };
 
-export default function OrderTracker({ order, shopName, justPlaced }: { order: Order; shopName: string; justPlaced: boolean }) {
+export default function OrderTracker({
+  order,
+  shopName,
+  justPlaced,
+  payment,
+}: {
+  order: Order;
+  shopName: string;
+  justPlaced: boolean;
+  payment: { note: string; qr_version: number };
+}) {
   const stepIndex = STEPS.findIndex((s) => s.key === order.status);
   const cancelled = order.status === "cancelled";
   const live = ["new", "preparing", "ready"].includes(order.status);
@@ -144,6 +154,18 @@ export default function OrderTracker({ order, shopName, justPlaced }: { order: O
           </div>
         </motion.section>
 
+        {live && payment.qr_version > 0 && (
+          <motion.section initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.14 }} className="card p-5 text-center" data-testid="pay-by-qr">
+            <h2 className="flex items-center justify-center gap-2 text-lg font-bold">
+              <QrCode className="size-5 text-clay-500" /> Pay by QR
+            </h2>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={`/api/payment-qr?v=${payment.qr_version}`} alt="Payment QR code" className="mx-auto mt-3 w-56 rounded-2xl border border-line bg-white p-2" />
+            <p className="mt-3 font-display text-xl font-bold">{peso(order.total_cents)}</p>
+            {payment.note && <p className="mt-1 text-sm text-ink-soft">{payment.note}</p>}
+            <p className="mt-2 text-xs text-ink-soft">Or pay cash at the counter. Our staff confirm your payment.</p>
+          </motion.section>
+        )}
         {live && <p className="text-center text-xs text-ink-soft">This page updates by itself. Keep it open.</p>}
         <Link href="/order" className="btn-ghost w-full py-3">
           <Plus className="size-4" /> Order more

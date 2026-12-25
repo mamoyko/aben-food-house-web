@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
-import { getOrderByToken, getSettings } from "@/lib/data";
+import { getOrderByToken, getPaymentInfo, getSettings } from "@/lib/data";
 import OrderTracker from "./OrderTracker";
 
 export const metadata = { title: "Your order" };
@@ -33,5 +33,5 @@ async function Status({
   await connection();
   const order = getOrderByToken(token);
   if (!order) notFound();
-  return <OrderTracker order={order} shopName={getSettings().shop_name} justPlaced={sp.new === "1"} />;
+  return <OrderTracker order={order} shopName={getSettings().shop_name} justPlaced={sp.new === "1"} payment={getPaymentInfo()} />;
 }

@@ -33,6 +33,7 @@ export type Order = {
   created_at: string;
   completed_at: string | null;
   customer_id: number | null;
+  invoice_sent_at?: string | null;
   discord_username?: string | null;
 };
 
@@ -424,4 +425,46 @@ export function getCustomer(id: number): Customer | undefined {
 
 export function listCustomerOrders(customerId: number): OrderWithItems[] {
   return attachItems(db().prepare("SELECT * FROM orders WHERE customer_id = ? ORDER BY created_at DESC LIMIT 50").all(customerId) as Order[]);
+}
+
+/* ---------- payment QR (paid by the customer outside the app, confirmed by the owner) ---------- */
+
+export type PaymentInfo = { note: string; qr_version: number };
+
+export function getPaymentInfo(): PaymentInfo {
+  const note = (db().prepare("SELECT value FROM settings WHERE key = 'payment_note'").get() as { value: string } | undefined)?.value ?? "";
+  const qr = db().prepare("SELECT version FROM shop_assets WHERE key = 'payment_qr'").get() as { version: number } | undefined;
+  return { note, qr_version: qr?.version ?? 0 };
+}
+
+export function getPaymentQr(): { data: Buffer; type: string } | undefined {
+  return db().prepare("SELECT data, type FROM shop_assets WHERE key = 'payment_qr'").get() as { data: Buffer; type: string } | undefined;
+}
+
+/** qr: undefined = keep the current picture, null = remove it. */
+export function savePayment(p: { note: string; qr?: { data: Buffer; type: string } | null }) {
+  const conn = db();
+  conn.transaction(() => {
+    conn.prepare("INSERT INTO settings (key, value) VALUES ('payment_note', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(p.note);
+    if (p.qr === null) conn.prepare("DELETE FROM shop_assets WHERE key = 'payment_qr'").run();
+    else if (p.qr)
+      conn
+        .prepare(
+          `INSERT INTO shop_assets (key, data, type, version) VALUES ('payment_qr', ?, ?, 1)
+           ON CONFLICT(key) DO UPDATE SET data = excluded.data, type = excluded.type, version = shop_assets.version + 1`,
+        )
+        .run(p.qr.data, p.qr.type);
+  })();
+}
+
+/** An order with what's needed to send its invoice: the items and the customer's Discord id, if signed in. */
+export function getOrderForInvoice(id: number): (OrderWithItems & { discord_id: string | null }) | undefined {
+  const o = db()
+    .prepare("SELECT orders.*, c.username AS discord_username, c.discord_id FROM orders LEFT JOIN customers c ON c.id = orders.customer_id WHERE orders.id = ?")
+    .get(id) as (Order & { discord_id: string | null }) | undefined;
+  return o ? { ...attachItems([o])[0], discord_id: o.discord_id } : undefined;
+}
+
+export function markInvoiceSent(id: number) {
+  db().prepare("UPDATE orders SET invoice_sent_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?").run(id);
 }

@@ -23,8 +23,19 @@ class Fake(BaseHTTPRequestHandler):
     def _json(self, code, obj):
         b = json.dumps(obj).encode(); self.send_response(code); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(b)
     def do_POST(self):
+        length = int(self.headers.get("Content-Length", 0))
+        if self.path == "/api/users/@me/channels":
+            if self.headers.get("Authorization") != "Bot bot-token": return self._json(401, {"message": "401: Unauthorized"})
+            body = json.loads(self.rfile.read(length))
+            seen.setdefault("dm_opened", []).append(body.get("recipient_id"))
+            return self._json(200, {"id": "chan-" + str(body.get("recipient_id"))})
+        if self.path.startswith("/api/channels/") and self.path.endswith("/messages"):
+            raw = self.rfile.read(length)
+            if "chan-999" in self.path: return self._json(403, {"code": 50007, "message": "Cannot send messages to this user"})
+            seen.setdefault("messages", []).append({"path": self.path, "ctype": self.headers.get("Content-Type", ""), "raw": raw})
+            return self._json(200, {"id": "m1"})
         if self.path != "/api/oauth2/token": return self._json(404, {})
-        form = urllib.parse.parse_qs(self.rfile.read(int(self.headers.get("Content-Length", 0))).decode())
+        form = urllib.parse.parse_qs(self.rfile.read(length).decode())
         seen["token_form"] = {k: v[0] for k, v in form.items()}
         ok = form.get("client_secret") == ["test-secret"] and form.get("client_id") == ["test-id"] and form.get("grant_type") == ["authorization_code"] and form.get("code") == ["good"]
         return self._json(200, {"access_token": "tok123", "token_type": "Bearer"}) if ok else self._json(400, {"error": "invalid_grant"})
@@ -43,7 +54,7 @@ def client():
     return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj), NoRedirect), cj
 def get(op, path):
     try:
-        r = op.open(BASE + path); return r.status, r.read().decode(), {k.lower(): v for k, v in r.headers.items()}
+        r = op.open(BASE + path); return r.status, r.read().decode(errors="replace"), {k.lower(): v for k, v in r.headers.items()}
     except urllib.error.HTTPError as e:
         return e.code, e.read().decode(), {k.lower(): v for k, v in e.headers.items()}
 def post(op, path, fields):
@@ -153,6 +164,24 @@ check("a changed sign-in cookie is not accepted", "Sign in to see your orders" i
 req = urllib.request.Request(BASE + "/owner", headers={"Cookie": "owner_session=" + val})
 check("a customer cookie can't open the owner pages", "NEXT_REDIRECT;replace;/owner/login" in urllib.request.urlopen(req).read().decode())
 
+# ---- invoices on Discord ----
+import base64
+png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNg+M9QDwADgQF/e4YFOgAAAABJRU5ErkJggg==")
+s, h, _ = get(guest, "/order/" + q("select token from orders where customer_name='Juan'")[0][0])
+check("no payment QR shows before the owner uploads one", 'data-testid="pay-by-qr"' not in h)
+load_actions(owner, ["/owner/settings", "/owner"])
+act(owner, "/owner/settings", "savePaymentSettings", {"payment_note": "GCash 0917 000 0000 · Aben", "qr_data": "data:image/png;base64," + base64.b64encode(png).decode()}, state=True)
+check("owner uploads a payment QR and note", q("select type from shop_assets where key='payment_qr'") == [("image/png",)] and q("select value from settings where key='payment_note'") == [("GCash 0917 000 0000 · Aben",)])
+act(guest, "/owner/settings", "savePaymentSettings", {"payment_note": "hacked", "remove_qr": "1"}, state=True)
+check("signed-out visitor can't change the payment QR", q("select count(*) from shop_assets")[0][0] == 1 and q("select value from settings where key='payment_note'")[0][0].startswith("GCash"))
+s, body, hd = get(guest, "/api/payment-qr?v=1")
+check("payment QR picture is served", s == 200 and hd.get("content-type") == "image/png")
+juan_tok = q("select token from orders where customer_name='Juan'")[0][0]
+s, h, _ = get(guest, f"/order/{juan_tok}"); t = text(h)
+check("customer's order page shows Pay by QR with the note and total", 'data-testid="pay-by-qr"' in h and "GCash 0917 000 0000" in t and "₱240.00" in t)
+s, h, _ = get(owner, "/owner")
+check("send-invoice button is hidden until the bot is set up", 'data-testid="send-invoice"' not in h)
+print("NOTE: restart the app with DISCORD_BOT_TOKEN=bot-token for the bot checks")
 # ---- sign out ----
 s, h, _ = get(juan, "/order/mine")
 so = [f for f in forms(h) if any(k.startswith("$ACTION_ID_") for k, _ in f["fields"])][0]
@@ -163,3 +192,4 @@ check("sign out returns the customer to guest", "Sign in to see your orders" in 
 print(f"\n{sum(r for _, r in results)}/{len(results)} passed")
 srv.shutdown()
 sys.exit(0 if all(r for _, r in results) else 1)
+

@@ -102,6 +102,17 @@ function open(): Database.Database {
   const oCols = (db.prepare("PRAGMA table_info(orders)").all() as { name: string }[]).map((c) => c.name);
   if (!oCols.includes("customer_id")) db.exec("ALTER TABLE orders ADD COLUMN customer_id INTEGER REFERENCES customers(id)");
   db.exec("CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_id)");
+
+  // Pictures the owner uploads for the shop, such as the payment QR code.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS shop_assets (
+      key TEXT PRIMARY KEY,
+      data BLOB NOT NULL,
+      type TEXT NOT NULL,
+      version INTEGER NOT NULL DEFAULT 1
+    );
+  `);
+  if (!oCols.includes("invoice_sent_at")) db.exec("ALTER TABLE orders ADD COLUMN invoice_sent_at TEXT");
   return db;
 }
 
